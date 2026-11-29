@@ -144,3 +144,7 @@ claude plugin uninstall project-todos@project-todos
 ```
 
 Steht der Ordner in `CLAUDE_CODE_PLUGIN_DIRS`, lädt Claude Code den Mod weiter: dann auch die beiden Zeilen unter `env` in `~/.claude/settings.json` löschen. Die Datei mit den ToDos bleibt in jedem Fall liegen.
+
+## Lizenz
+
+MIT, siehe [LICENSE](LICENSE).

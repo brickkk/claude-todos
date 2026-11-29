@@ -8,6 +8,7 @@
   },
   "homepage": "https://github.com/brickkk/claude-todos",
   "repository": "https://github.com/brickkk/claude-todos",
+  "license": "MIT",
   "types": "./types/index.d.ts",
   "userConfig": {
     "auto_open": {

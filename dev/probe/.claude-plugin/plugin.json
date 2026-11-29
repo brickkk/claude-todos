@@ -1,0 +1,1 @@
+{ "name": "todo-probe", "version": "0.0.1", "description": "Development probe: plays the model's answer, so a headless run needs no model login." }

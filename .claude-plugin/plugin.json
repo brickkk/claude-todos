@@ -1,0 +1,31 @@
+{
+  "name": "project-todos",
+  "version": "0.2.0",
+  "description": "Erfasst offene Punkte aus Claudes Antworten als ToDo-Liste je Projekt. Panel zum Abhaken, Markieren und Reaktivieren aus dem Archiv.",
+  "author": {
+    "name": "brickkk",
+    "url": "https://github.com/brickkk"
+  },
+  "homepage": "https://github.com/brickkk/claude-todos",
+  "repository": "https://github.com/brickkk/claude-todos",
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "auto_open": {
+      "type": "string",
+      "title": "Panel von selbst zeigen",
+      "description": "capture: sobald Claude in dieser Session ein ToDo erfasst (in der Desktop-App als kleines Widget). start: schon beim Start der Session, wenn etwas offen ist. never: nur über /todos.",
+      "default": "capture",
+      "options": [
+        "capture",
+        "start",
+        "never"
+      ]
+    },
+    "data_dir": {
+      "type": "string",
+      "title": "Ablageordner",
+      "description": "Ordner, in dem todos.json liegt. Leer lassen für ~/.claude/project-todos.",
+      "default": ""
+    }
+  }
+}

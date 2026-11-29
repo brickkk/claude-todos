@@ -1,0 +1,806 @@
+import type { On, PaneOpenArgs } from 'claude-code'
+import { expect, mock, test } from 'claude-code/testing'
+
+import type { Todo } from '../types'
+
+const TOOL = 'mcp__project-todos__update'
+const FILE = '/home/user/.claude/project-todos/todos.json'
+const NOW = Date.UTC(2026, 10, 28, 9)
+const SURFACES = ['terminal', 'desktop', 'vscode', 'mobile'] as const
+
+const PANE = {
+  plugin: 'project-todos',
+  component: 'Pane',
+  requestId: 'todos',
+  props: {
+    title: 'ToDos',
+    isFocused: false,
+    bodyColumns: 48,
+    placement: 'dock',
+    scroll: { offset: 0, bodyRows: 30 },
+    view: {},
+  },
+} as const
+
+const START = { cwd: '/home/user', surface: null, isInteractive: true } as const
+
+const COMPOSE = {
+  model: 'm',
+  promptModel: 'm',
+  surfaces: [],
+  outputStyle: null,
+  traits: [],
+} as const
+
+// `/todos <args>` as the person types it.
+function typed(args: string) {
+  return {
+    command: 'todos',
+    args,
+    origin: { kind: 'composer' },
+    presentation: { isFullscreen: false, columns: 80 },
+  } as const
+}
+
+type Drawing = {
+  findAll: (query: {
+    type: string
+  }) => Promise<{ text: string; key: string | undefined; props: Record<string, unknown> }[]>
+}
+
+// The titles of the open rows a drawing shows, top to bottom.
+async function titles(ui: Drawing): Promise<string[]> {
+  const texts = await ui.findAll({ type: 'Text' })
+
+  return texts.filter(text => text.props.weight === 'medium').map(text => text.text)
+}
+
+// The titles of the archive rows a drawing shows, top to bottom.
+async function archived(ui: Drawing): Promise<string[]> {
+  const texts = await ui.findAll({ type: 'Text' })
+
+  return texts
+    .filter(text => text.props.dimColor === true && text.props.size === undefined)
+    .map(text => text.text)
+}
+
+// Stands for the engine and the machine beneath the mod: a file system in
+// memory, a clock the test moves, and a record of what the mod showed.
+function world(
+  on: On,
+  { surfaces = ['desktop'], isPlaced = true }: { surfaces?: readonly string[]; isPlaced?: boolean } = {},
+) {
+  const clock = mock.clock(on, { now: NOW })
+  const files = new Map<string, { text: string; mtimeMs: number }>()
+  const toasts: string[] = []
+  const opened: PaneOpenArgs[] = []
+  const ran: (readonly string[])[] = []
+  const fills: { text: string; mode: string | undefined }[] = []
+  // What the person has typed in the prompt box, and whether it takes text.
+  const box = { draft: '', isRefusing: false }
+  // The version the mod's folder holds, and how often the session reloaded.
+  const disk = { version: '1.0.0', reloads: 0 }
+  let writes = 0
+  // What another session writes right after the mod's next write, once.
+  let intruder: string | undefined
+
+  const put = (path: string, text: string): void => {
+    writes += 1
+    files.set(path, { text, mtimeMs: clock.now() + writes })
+  }
+
+  mock.env(on, { HOME: '/home/user' })
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.attach', (_, e) => ({ clientId: e.clientId }))
+  on('session.cwd', () => ({ value: '/home/user' }))
+  on('session.surfaces', () => ({ value: surfaces as readonly 'desktop'[] }))
+  on('session.info', () => ({ value: { transcriptPath: '', platform: 'macos' } }))
+  on('tool.register', () => ({ value: { tool: TOOL } }))
+  on('command.register', () => ({ value: { command: 'todos' } }))
+  on('prompt.context', (_, e) => ({ blocks: e.blocks }))
+  on('prompt.compose', () => ({
+    sections: [{ id: 'intro', text: 'You are Claude.', scope: 'shared' }],
+  }))
+  on('prompt.read', () => ({ value: { text: box.draft, cursor: box.draft.length } }))
+  on('prompt.fill', (_, e) => {
+    fills.push({ text: e.text, mode: e.mode })
+
+    return { isFilled: !box.isRefusing }
+  })
+  on('ui.log', () => ({ value: undefined }))
+  on('ui.toast', (_, e) => {
+    toasts.push(e.text)
+
+    return { value: undefined }
+  })
+  on('ui.open', (_, e) => {
+    opened.push(e)
+
+    return { value: isPlaced ? { isPlaced } : { isPlaced, reason: 'no-surface' } }
+  })
+  on('ui.panes', () => ({
+    value: opened.map(pane => ({
+      id: pane.id,
+      title: pane.title ?? pane.id,
+      isShown: isPlaced,
+      isFocused: false,
+      isPlaced,
+    })),
+  }))
+  on('fs.exists', (_, e) => ({ value: files.has(e.path) }))
+  on('fs.read', (_, e) => ({
+    value: e.path.endsWith('/.claude-plugin/plugin.json')
+      ? JSON.stringify({ name: 'project-todos', version: disk.version })
+      : (files.get(e.path)?.text ?? ''),
+  }))
+  on('command.run', { command: 'reload-plugins' }, () => {
+    disk.reloads += 1
+
+    return { text: 'Reloaded: 1 plugin' }
+  })
+  on('fs.write', (_, e) => {
+    put(e.path, intruder ?? e.text)
+    intruder = undefined
+
+    return { value: undefined }
+  })
+  on('fs.stat', (_, e) => ({
+    value: {
+      kind: e.path.endsWith('/') ? 'dir' : 'file',
+      size: files.get(e.path)?.text.length ?? 0,
+      mtimeMs: files.get(e.path)?.mtimeMs ?? 0,
+      isLink: false,
+    },
+  }))
+  on('process.run', (_, e) => {
+    ran.push(e.argv)
+
+    return {
+      value: {
+        exitCode: 0,
+        stdout: '',
+        stderr: '',
+        isStdoutTruncated: false,
+        isStderrTruncated: false,
+      },
+    }
+  })
+
+  const todos = (): Todo[] =>
+    (JSON.parse(files.get(FILE)?.text ?? '{"todos":[]}') as { todos: Todo[] }).todos
+  const idOf = (title: string): string =>
+    todos().find(todo => todo.title === title)?.id ?? `no to-do titled ${title}`
+
+  return {
+    clock,
+    files,
+    toasts,
+    opened,
+    ran,
+    fills,
+    box,
+    disk,
+    put,
+    todos,
+    idOf,
+    intrude: (text: string): void => {
+      intruder = text
+    },
+  }
+}
+
+test('a to-do Claude adds is stored, reported, announced and drawn on every surface', async ($, on) => {
+  const { clock, toasts, opened, todos } = world(on)
+
+  await $.session.start(START)
+
+  const { result } = await $.tool.call({
+    tool: TOOL,
+    add: [
+      {
+        project: 'Portal',
+        title: 'Cronjob anlegen',
+        description: 'Im Hosting-Panel alle 15 Minuten cron.php aufrufen.',
+        link: 'portal/cron.php:12',
+      },
+    ],
+  })
+
+  await clock.settle()
+
+  const [todo] = todos()
+
+  expect(todos()).toHaveLength(1)
+  expect(todo).toMatchObject({
+    project: 'Portal',
+    title: 'Cronjob anlegen',
+    description: 'Im Hosting-Panel alle 15 Minuten cron.php aufrufen.',
+    link: '/home/user/portal/cron.php',
+    isFlagged: false,
+    createdAt: NOW,
+    doneAt: null,
+    addedBy: 'claude',
+  })
+  expect(String(result)).toContain(`Added: [${todo?.id}] "Cronjob anlegen" (Portal).`)
+  expect(String(result)).toContain('Now open in Portal (1 open)')
+  expect(toasts).toEqual(['Neu in Portal: Cronjob anlegen'])
+  expect(opened).toEqual([{ id: 'todos', title: 'ToDos', placement: 'widget' }])
+
+  for (const surface of SURFACES) {
+    const ui = await $.ui.mount({ ...PANE, surface })
+
+    expect(await titles(ui)).toEqual(['Cronjob anlegen'])
+    // The control that checks off is a box to tick, whatever a surface draws of a Button.
+    expect(await ui.find({ key: `done:${todo?.id}` })).toMatchObject({
+      type: 'Button',
+      text: '☐',
+      props: { label: '☐' },
+    })
+    expect(
+      await ui.find({ type: 'Text', text: 'Im Hosting-Panel alle 15 Minuten cron.php aufrufen.' }),
+    ).toBeDefined()
+    expect((await ui.find({ key: `link:${todo?.id}` }))?.text).toBe('↗ portal/cron.php')
+    expect((await ui.find({ key: 'tab:archive' }))?.text).toBe('Archiv 0')
+    await ui.unmount()
+  }
+})
+
+test('the widget shows the count and the first titles', async ($, on) => {
+  world(on)
+  await $.session.start(START)
+  await $.tool.call({
+    tool: TOOL,
+    add: [
+      { project: 'App', title: 'App veröffentlichen' },
+      { project: 'App', title: 'Changelog ergänzen' },
+    ],
+  })
+
+  const ui = await $.ui.mount({
+    ...PANE,
+    props: { ...PANE.props, placement: 'widget', anchoredEdges: ['bottom', 'right'] },
+    surface: 'desktop',
+  })
+
+  expect((await ui.find({ type: 'Text', text: 'ToDos' }))?.text).toBe('ToDos · App')
+  expect(await ui.find({ type: 'Text', text: '2 offen' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'App veröffentlichen' })).toBeDefined()
+  expect(await ui.find({ type: 'Button' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('a title that is already open in its project is not added twice', async ($, on) => {
+  const { todos } = world(on)
+
+  await $.session.start(START)
+  await $.tool.call({ tool: TOOL, add: [{ project: 'Mein Shop', title: 'Zahlungsart einrichten' }] })
+
+  const { result } = await $.tool.call({
+    tool: TOOL,
+    add: [
+      {
+        project: 'mein-shop',
+        title: 'Zahlungsart einrichten!',
+        description: 'Die beiden Upload-Adressen eintragen.',
+      },
+      { project: 'MEIN SHOP', title: 'Wochenbericht prüfen' },
+    ],
+  })
+
+  expect(todos().map(todo => [todo.project, todo.title])).toEqual([
+    ['Mein Shop', 'Zahlungsart einrichten'],
+    ['Mein Shop', 'Wochenbericht prüfen'],
+  ])
+  // The listed one takes the description it lacked.
+  expect(todos()[0]?.description).toBe('Die beiden Upload-Adressen eintragen.')
+  expect(String(result)).toContain('Already open, not added again')
+})
+
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`checked off to-dos leave the list and come back from the archive, newest first (${surface})`, async ($, on) => {
+    const { clock, todos, idOf } = world(on)
+
+    await $.session.start(START)
+
+    for (const title of ['A', 'B', 'C']) {
+      await $.tool.call({ tool: TOOL, add: [{ project: 'Hausbau', title }] })
+      await clock.advance(1000)
+    }
+
+    const ui = await $.ui.mount({ ...PANE, surface })
+
+    expect(await titles(ui)).toEqual(['C', 'B', 'A'])
+
+    await ui.press({ key: `done:${idOf('A')}` })
+    await clock.advance(1000)
+    await ui.press({ key: `done:${idOf('C')}` })
+
+    expect(await titles(ui)).toEqual(['B'])
+    expect((await ui.find({ key: 'tab:archive' }))?.text).toBe('Archiv 2')
+    expect(todos().find(todo => todo.title === 'C')).toMatchObject({
+      doneAt: NOW + 4000,
+      doneBy: 'user',
+    })
+
+    await ui.press({ key: 'tab:archive' })
+
+    expect(await archived(ui)).toEqual(['C', 'A'])
+    expect(await titles(ui)).toEqual([])
+
+    await clock.advance(1000)
+    await ui.press({ key: `undo:${idOf('A')}` })
+
+    expect(await archived(ui)).toEqual(['C'])
+    expect(todos().find(todo => todo.title === 'A')).toMatchObject({
+      doneAt: null,
+      doneBy: null,
+    })
+
+    await ui.press({ key: 'tab:open' })
+
+    // The one reactivated is the newest again.
+    expect(await titles(ui)).toEqual(['A', 'B'])
+    await ui.unmount()
+  })
+}
+
+test('a flagged to-do leads its list, and leads every project under "Markiert"', async ($, on) => {
+  const { clock, todos, idOf } = world(on)
+
+  await $.session.start(START)
+  await $.tool.call({ tool: TOOL, add: [{ project: 'App', title: 'Alt' }] })
+  await clock.advance(1000)
+  await $.tool.call({ tool: TOOL, add: [{ project: 'App', title: 'Neu' }] })
+  await clock.advance(1000)
+  await $.tool.call({ tool: TOOL, add: [{ project: 'Verein', title: 'Katalog freigeben' }] })
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+
+  // The pane follows the project Claude last wrote to.
+  expect(await titles(ui)).toEqual(['Katalog freigeben'])
+
+  await ui.select({ key: 'project', value: 'app' })
+
+  expect(await titles(ui)).toEqual(['Neu', 'Alt'])
+
+  await ui.press({ key: `flag:${idOf('Alt')}` })
+
+  expect(todos().find(todo => todo.title === 'Alt')?.isFlagged).toBe(true)
+  expect(await titles(ui)).toEqual(['Alt', 'Neu'])
+  expect((await ui.find({ key: `flag:${idOf('Alt')}` }))?.text).toBe('⚑')
+
+  await ui.select({ key: 'project', value: '*' })
+
+  expect(await titles(ui)).toEqual(['Alt', 'Katalog freigeben', 'Neu'])
+  expect(await ui.find({ type: 'Text', text: 'Markiert · 1' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'Verein · 1' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'App · 1' })).toBeDefined()
+
+  await ui.press({ key: `flag:${idOf('Alt')}` })
+
+  expect(todos().find(todo => todo.title === 'Alt')?.isFlagged).toBe(false)
+  expect(await ui.find({ type: 'Text', text: 'Markiert' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('a project the person picked stays in view when Claude writes to another', async ($, on) => {
+  world(on)
+  await $.session.start(START)
+  await $.tool.call({ tool: TOOL, add: [{ project: 'App', title: 'Eins' }] })
+  await $.tool.call({ tool: TOOL, add: [{ project: 'Verein', title: 'Zwei' }] })
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+
+  await ui.select({ key: 'project', value: 'app' })
+  await $.tool.call({ tool: TOOL, add: [{ project: 'Verein', title: 'Drei' }] })
+
+  expect(await titles(ui)).toEqual(['Eins'])
+  expect((await ui.find({ key: 'project' }))?.props.value).toBe('app')
+  await ui.unmount()
+})
+
+test('Claude checks off by id, and is told what it named wrongly', async ($, on) => {
+  const { clock, toasts, todos, idOf } = world(on)
+
+  await $.session.start(START)
+  await $.tool.call({
+    tool: TOOL,
+    add: [
+      { project: 'Portal', title: 'Suchkonsole einrichten' },
+      { project: 'Portal', title: 'Lücke schließen' },
+    ],
+  })
+  await clock.advance(60_000)
+
+  const { result } = await $.tool.call({
+    tool: TOOL,
+    done: [`[${idOf('Suchkonsole einrichten')}]`, 'zzzzz'],
+  })
+
+  expect(todos().find(todo => todo.title === 'Suchkonsole einrichten')).toMatchObject({
+    doneAt: NOW + 60_000,
+    doneBy: 'claude',
+  })
+  expect(String(result)).toContain('Checked off: ')
+  expect(String(result)).toContain('Not on the list: "zzzzz"')
+  expect(String(result)).toContain(`[${idOf('Lücke schließen')}] Lücke schließen`)
+  expect(toasts.at(-1)).toBe('Erledigt: Suchkonsole einrichten')
+
+  await clock.advance(1000)
+
+  const again = await $.tool.call({ tool: TOOL, done: [idOf('Suchkonsole einrichten')] })
+
+  expect(String(again.result)).toContain('Were checked off before')
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+
+  await ui.press({ key: 'tab:archive' })
+
+  expect(await ui.find({ type: 'Text', text: 'von Claude abgehakt' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('with neither add nor done the tool reads the list', async ($, on) => {
+  const { idOf } = world(on)
+
+  await $.session.start(START)
+
+  expect(String((await $.tool.call({ tool: TOOL })).result)).toBe(
+    'Nothing is open on the to-do list.',
+  )
+
+  await $.tool.call({
+    tool: TOOL,
+    add: [
+      { project: 'App', title: 'Eins' },
+      { project: 'Verein', title: 'Zwei' },
+    ],
+  })
+
+  const every = String((await $.tool.call({ tool: TOOL })).result)
+  const one = String((await $.tool.call({ tool: TOOL, project: 'verein' })).result)
+
+  expect(every).toContain(`App (1 open): [${idOf('Eins')}] Eins`)
+  expect(every).toContain(`Verein (1 open): [${idOf('Zwei')}] Zwei`)
+  expect(one).toBe(`Verein (1 open): [${idOf('Zwei')}] Zwei`)
+})
+
+test('a new conversation is told what is open, and the rules ride with the tool', async ($, on) => {
+  const { idOf } = world(on)
+
+  await $.session.start(START)
+
+  // An empty list says nothing.
+  expect((await $.prompt.context({ blocks: [] })).blocks).toEqual([])
+
+  await $.tool.call({ tool: TOOL, add: [{ project: 'Portal', title: 'Suchkonsole einrichten' }] })
+  await $.tool.call({ tool: TOOL, add: [{ project: 'Garten', title: 'Parser testen' }] })
+  await $.tool.call({ tool: TOOL, done: [idOf('Parser testen')] })
+
+  const { blocks } = await $.prompt.context({ blocks: [{ name: 'currentDate', text: 'today' }] })
+  const block = blocks.at(-1)
+
+  expect(blocks).toHaveLength(2)
+  expect(block?.name).toBe('projectTodos')
+  expect(block?.text).toContain(`Portal (1 open): [${idOf('Suchkonsole einrichten')}] Suchkonsole einrichten`)
+  expect(block?.text).toContain('Projects on the list with nothing open: Garten.')
+
+  const offered = await $.prompt.compose({ ...COMPOSE, tools: ['Bash', TOOL] })
+  const withheld = await $.prompt.compose({ ...COMPOSE, tools: ['Bash'] })
+
+  expect(offered.sections.map(section => section.id)).toEqual(['intro', 'project-todos:rules'])
+  expect(offered.sections.at(-1)?.scope).toBe('session')
+  expect(withheld.sections.map(section => section.id)).toEqual(['intro'])
+})
+
+test('a subagent is not offered the tool', async $ => {
+  const provider = { plugin: 'project-todos', tier: 'user' } as const
+
+  expect(await $.tool.offer({ tool: TOOL, provider })).toEqual({ isOffered: true })
+  expect(await $.tool.offer({ tool: TOOL, provider, agentId: 'a1' })).toEqual({
+    isOffered: false,
+  })
+})
+
+test('/todos opens the pane, and with words adds a to-do by hand', async ($, on) => {
+  const { opened, todos } = world(on)
+
+  await $.session.start(START)
+
+  expect(await $.command.run(typed(''))).toEqual({
+    text: 'ToDo-Liste geöffnet.',
+    isTextDisplayOnly: true,
+  })
+  expect(opened).toEqual([{ id: 'todos', title: 'ToDos', focus: true }])
+
+  // No project yet: it lands on the loose pile.
+  const loose = await $.command.run(typed('Steuerberater anrufen'))
+
+  expect(loose.text).toBe('Angelegt in Allgemein: Steuerberater anrufen\nToDo-Liste geöffnet.')
+
+  await $.tool.call({ tool: TOOL, add: [{ project: 'Team Planer', title: 'Eins' }] })
+
+  // A project on the list is named before a colon; any other colon is the title's.
+  await $.command.run(typed('team-planer: Kalender prüfen'))
+  await $.command.run(typed('Wichtig: Miete überweisen'))
+
+  expect(todos().map(todo => [todo.project, todo.title, todo.addedBy])).toEqual([
+    ['Allgemein', 'Steuerberater anrufen', 'user'],
+    ['Team Planer', 'Eins', 'claude'],
+    ['Team Planer', 'Kalender prüfen', 'user'],
+    ['Team Planer', 'Wichtig: Miete überweisen', 'user'],
+  ])
+})
+
+test('/todos prints the list where no surface draws the pane', async ($, on) => {
+  world(on, { isPlaced: false })
+  await $.session.start(START)
+  await $.tool.call({
+    tool: TOOL,
+    add: [
+      { project: 'App', title: 'Eins' },
+      { project: 'App', title: 'Zwei' },
+    ],
+  })
+
+  const { text } = await $.command.run(typed(''))
+
+  expect(text).toBe('App (2)\n  ☐ Eins\n  ☐ Zwei')
+})
+
+test('a to-do typed into the pane goes to the project in view', async ($, on) => {
+  const { clock, todos } = world(on)
+
+  await $.session.start(START)
+  await $.tool.call({ tool: TOOL, add: [{ project: 'Hausbau', title: 'Angebot schicken' }] })
+
+  for (const surface of ['terminal', 'desktop'] as const) {
+    await clock.advance(1000)
+
+    const ui = await $.ui.mount({ ...PANE, surface })
+    const field = await ui.find({ type: 'Input' })
+
+    expect(field?.props.placeholder).toBe('Neues ToDo in Hausbau')
+
+    await ui.input({ key: field?.key ?? '', text: `Fragen an den Kunden (${surface})` })
+
+    expect((await titles(ui))[0]).toBe(`Fragen an den Kunden (${surface})`)
+    // A new field, so what was typed is gone from it.
+    expect((await ui.find({ type: 'Input' }))?.key).not.toBe(field?.key)
+    await ui.unmount()
+  }
+
+  expect(todos().filter(todo => todo.addedBy === 'user')).toHaveLength(2)
+  expect(todos().every(todo => todo.project === 'Hausbau')).toBe(true)
+})
+
+test('an open pane shows what another session wrote', async ($, on) => {
+  const { clock, files, put } = world(on)
+
+  await $.session.start(START)
+  await $.tool.call({ tool: TOOL, add: [{ project: 'App', title: 'Meins' }] })
+  await $.command.run(typed(''))
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const theirs = JSON.parse(files.get(FILE)?.text ?? '') as { todos: Todo[] }
+  const [mine] = theirs.todos
+
+  if (mine !== undefined) {
+    theirs.todos.push({ ...mine, id: 'other', title: 'Aus der anderen Session', openedAt: NOW + 1 })
+  }
+
+  await clock.advance(1000)
+  put(FILE, JSON.stringify(theirs))
+
+  expect(await titles(ui)).toEqual(['Meins'])
+
+  await clock.advance(5000)
+
+  expect(await titles(ui)).toEqual(['Aus der anderen Session', 'Meins'])
+  await ui.unmount()
+})
+
+test('a write another session overwrote is made again, and nothing is lost', async ($, on) => {
+  const { todos, intrude } = world(on)
+
+  await $.session.start(START)
+  await $.tool.call({ tool: TOOL, add: [{ project: 'App', title: 'Vorher' }] })
+
+  const [before] = todos()
+
+  // The other session read the same file and writes its own list over ours.
+  intrude(
+    JSON.stringify({
+      v: 1,
+      todos: [before, { ...before, id: 'other', title: 'Von nebenan' }],
+    }),
+  )
+
+  const { result } = await $.tool.call({ tool: TOOL, add: [{ project: 'App', title: 'Meins' }] })
+
+  expect(todos().map(todo => todo.title)).toEqual(['Vorher', 'Von nebenan', 'Meins'])
+  expect(String(result)).toContain('Added: ')
+})
+
+test('a file that is no JSON is left as it is', async ($, on) => {
+  const { clock, files, put } = world(on)
+
+  put(FILE, '{ "todos": [')
+
+  // The mod looks a second time after a moment: the clock has to move for it.
+  const started = $.session.start(START)
+
+  await clock.advance(200)
+  await started
+
+  const call = $.tool.call({ tool: TOOL, add: [{ project: 'App', title: 'Eins' }] })
+
+  await clock.advance(200)
+
+  expect((await call).deny).toContain('is not readable as JSON')
+  expect(files.get(FILE)?.text).toBe('{ "todos": [')
+
+  const run = $.command.run(typed(''))
+
+  await clock.advance(200)
+
+  expect((await run).text).toContain('is not readable as JSON')
+})
+
+test('a link opens a page, shows a document, and only reveals any other file', async ($, on) => {
+  const { ran, put, idOf } = world(on)
+
+  put('/home/user/hausbau/Notizen.md', '# Notizen')
+  put('/home/user/portal/deploy.sh', '#!/bin/sh')
+  await $.session.start(START)
+  await $.tool.call({
+    tool: TOOL,
+    add: [
+      { project: 'Demo', title: 'Seite', link: 'https://hosting.example.com/cronjobs?x=1' },
+      { project: 'Demo', title: 'Dokument', link: '~/hausbau/Notizen.md' },
+      { project: 'Demo', title: 'Skript', link: '[deploy](file:///home/user/portal/deploy.sh)' },
+      { project: 'Demo', title: 'Fehlt', link: '/home/user/nichts.txt' },
+      { project: 'Demo', title: 'Unverschlüsselt', link: 'http://localhost:8080/admin' },
+      { project: 'Demo', title: 'Anderes', link: 'mailto:kunde@example.com' },
+    ],
+  })
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const page = await ui.find({ type: 'Link' })
+
+  expect(page?.props.href).toBe('https://hosting.example.com/cronjobs?x=1')
+  expect(page?.text).toBe('↗ hosting.example.com/cronjobs')
+  // Words that are no path and no page are shown, and never opened.
+  expect(await ui.find({ key: `link:${idOf('Anderes')}` })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: 'mailto:kunde@example.com' })).toBeDefined()
+
+  await ui.press({ key: `link:${idOf('Dokument')}` })
+  await ui.press({ key: `link:${idOf('Skript')}` })
+  await ui.press({ key: `link:${idOf('Fehlt')}` })
+  await ui.press({ key: `link:${idOf('Unverschlüsselt')}` })
+
+  expect(ran).toEqual([
+    ['open', '/home/user/hausbau/Notizen.md'],
+    ['open', '-R', '/home/user/portal/deploy.sh'],
+    ['open', 'http://localhost:8080/admin'],
+  ])
+  await ui.unmount()
+})
+
+test('a to-do goes into the chat as a task, after what is typed there', async ($, on) => {
+  const { fills, box, toasts, idOf } = world(on)
+
+  await $.session.start(START)
+  await $.tool.call({
+    tool: TOOL,
+    add: [
+      {
+        project: 'Portal',
+        title: 'Cronjob anlegen',
+        description: 'Im Hosting-Panel alle 15 Minuten cron.php aufrufen.',
+        link: 'https://hosting.example.com/',
+      },
+      { project: 'Portal', title: 'Nur ein Titel' },
+    ],
+  })
+
+  const task = `Löse folgenden Task: Cronjob anlegen
+Im Hosting-Panel alle 15 Minuten cron.php aufrufen.
+Link: https://hosting.example.com/
+Projekt: Portal · ToDo [${idOf('Cronjob anlegen')}]`
+
+  for (const surface of SURFACES) {
+    const ui = await $.ui.mount({ ...PANE, surface })
+
+    expect((await ui.find({ key: `chat:${idOf('Cronjob anlegen')}` }))?.text).toBe('In den Chat')
+
+    await ui.press({ key: `chat:${idOf('Cronjob anlegen')}` })
+    await ui.unmount()
+  }
+
+  expect(fills).toEqual(SURFACES.map(() => ({ text: task, mode: 'append' })))
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+
+  // A draft stays, and the task starts on a line of its own.
+  box.draft = 'Kurz vorweg:'
+  await ui.press({ key: `chat:${idOf('Nur ein Titel')}` })
+
+  expect(fills.at(-1)).toEqual({
+    text: `\n\nLöse folgenden Task: Nur ein Titel\nProjekt: Portal · ToDo [${idOf('Nur ein Titel')}]`,
+    mode: 'append',
+  })
+
+  // A box that takes nothing: the person is told. (Why, only the engine says:
+  // a cause a hook names itself is stripped on the way up.)
+  box.isRefusing = true
+  await ui.press({ key: `chat:${idOf('Nur ein Titel')}` })
+
+  expect(toasts.at(-1)).toBe('Der Text ließ sich nicht ins Eingabefeld legen.')
+  await ui.unmount()
+})
+
+test('a session on an older copy of the mod says so in its pane', async ($, on) => {
+  const { clock, disk } = world(on)
+
+  await $.session.start(START)
+  await $.command.run(typed(''))
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+
+  expect(await ui.find({ type: 'Text', text: 'Neue Fassung' })).toBeUndefined()
+
+  // The folder gets a newer version while the session runs on.
+  disk.version = '1.1.0'
+  await clock.advance(5000)
+
+  expect((await ui.find({ type: 'Text', text: 'Neue Fassung' }))?.text).toBe(
+    'Neue Fassung 1.1.0 liegt bereit. /reload-plugins lädt sie in dieser Session.',
+  )
+  // The mod runs no command by itself.
+  expect(disk.reloads).toBe(0)
+
+  // Loaded again, the session is on the folder's version, and the note goes.
+  await $.session.start(START)
+
+  expect(await ui.find({ type: 'Text', text: 'Neue Fassung' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('with auto_open never, a capture opens nothing', { options: { auto_open: 'never' } }, async ($, on) => {
+  const { clock, opened, toasts } = world(on)
+
+  await $.session.start(START)
+  await $.tool.call({ tool: TOOL, add: [{ project: 'App', title: 'Eins' }] })
+  await clock.settle()
+
+  expect(opened).toEqual([])
+  expect(toasts).toEqual(['Neu in App: Eins'])
+})
+
+test('a capture opens no pane by itself where there is no widget', async ($, on) => {
+  const { clock, opened } = world(on, { surfaces: ['terminal'] })
+
+  await $.session.start(START)
+  await $.tool.call({ tool: TOOL, add: [{ project: 'App', title: 'Eins' }] })
+  await clock.settle()
+
+  expect(opened).toEqual([])
+})
+
+test('with auto_open start, the widget opens once the desktop attaches', { options: { auto_open: 'start' } }, async ($, on) => {
+  const { clock, opened, put } = world(on)
+
+  put(
+    FILE,
+    JSON.stringify({
+      v: 1,
+      todos: [{ id: 'abcde', project: 'App', title: 'Eins', createdAt: NOW, doneAt: null }],
+    }),
+  )
+  await $.session.start(START)
+  await $.session.attach({ surface: 'desktop', clientId: 'desktop:default' })
+  await clock.settle()
+
+  expect(opened).toEqual([{ id: 'todos', title: 'ToDos', placement: 'widget' }])
+})

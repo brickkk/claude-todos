@@ -1,0 +1,15 @@
+{
+  "name": "project-todos",
+  "owner": {
+    "name": "brickkk"
+  },
+  "metadata": {
+    "description": "project-todos: eine ToDo-Liste je Projekt für Claude Code. Claude trägt offene Punkte selbst ein, du hakst sie im Panel ab."
+  },
+  "plugins": [
+    {
+      "name": "project-todos",
+      "source": "./"
+    }
+  ]
+}

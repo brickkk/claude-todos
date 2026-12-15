@@ -80,6 +80,9 @@ function world(
   const box = { draft: '', isRefusing: false }
   // The version the mod's folder holds, and how often the session reloaded.
   const disk = { version: '1.0.0', reloads: 0 }
+  // The machine and session the mod runs in: the transcript's path, the
+  // session's id, and whether OmniFocus answers its links.
+  const machine = { transcript: '', session: 'sess-1', isOmniFocusDown: false }
   let writes = 0
   // What another session writes right after the mod's next write, once.
   let intruder: string | undefined
@@ -94,7 +97,10 @@ function world(
   on('session.attach', (_, e) => ({ clientId: e.clientId }))
   on('session.cwd', () => ({ value: '/home/user' }))
   on('session.surfaces', () => ({ value: surfaces as readonly 'desktop'[] }))
-  on('session.info', () => ({ value: { transcriptPath: '', platform: 'macos' } }))
+  on('session.info', () => ({ value: { transcriptPath: machine.transcript, platform: 'macos' } }))
+  on('session.id', () => ({ value: machine.session }))
+  on('classic.SessionStart', () => ({}))
+  on('classic.UserPromptSubmit', () => ({}))
   on('tool.register', () => ({ value: { tool: TOOL } }))
   on('command.register', () => ({ value: { command: 'todos' } }))
   on('prompt.context', (_, e) => ({ blocks: e.blocks }))
@@ -155,9 +161,11 @@ function world(
   on('process.run', (_, e) => {
     ran.push(e.argv)
 
+    const isRefused = machine.isOmniFocusDown && e.argv.some(word => word.startsWith('omnifocus:'))
+
     return {
       value: {
-        exitCode: 0,
+        exitCode: isRefused ? 1 : 0,
         stdout: '',
         stderr: '',
         isStdoutTruncated: false,
@@ -180,6 +188,7 @@ function world(
     fills,
     box,
     disk,
+    machine,
     put,
     todos,
     idOf,
@@ -430,7 +439,7 @@ test('Claude checks off by id, and is told what it named wrongly', async ($, on)
 
   const again = await $.tool.call({ tool: TOOL, done: [idOf('Suchkonsole einrichten')] })
 
-  expect(String(again.result)).toContain('Were checked off before')
+  expect(String(again.result)).toContain('Left as they were (checked off before')
 
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
 
@@ -446,7 +455,7 @@ test('with neither add nor done the tool reads the list', async ($, on) => {
   await $.session.start(START)
 
   expect(String((await $.tool.call({ tool: TOOL })).result)).toBe(
-    'Nothing is open on the to-do list.',
+    'Nothing is open on the to-do list or the roadmap.',
   )
 
   await $.tool.call({
@@ -496,8 +505,8 @@ test('a new conversation is told what is open, and the rules ride with the tool'
 test('a subagent is not offered the tool', async $ => {
   const provider = { plugin: 'project-todos', tier: 'user' } as const
 
-  expect(await $.tool.offer({ tool: TOOL, provider })).toEqual({ isOffered: true })
-  expect(await $.tool.offer({ tool: TOOL, provider, agentId: 'a1' })).toEqual({
+  expect(await $.tool.offer({ tool: TOOL, provider, for: 'list' })).toEqual({ isOffered: true })
+  expect(await $.tool.offer({ tool: TOOL, provider, for: 'list', agentId: 'a1' })).toEqual({
     isOffered: false,
   })
 })
@@ -803,4 +812,345 @@ test('with auto_open start, the widget opens once the desktop attaches', { optio
   await clock.settle()
 
   expect(opened).toEqual([{ id: 'todos', title: 'ToDos', placement: 'widget' }])
+})
+
+// Lets the mod's timers run until its hand-over to OmniFocus is through.
+async function drain(clock: { advance: (ms: number) => Promise<void> }): Promise<void> {
+  for (let step = 0; step < 16; step += 1) {
+    await clock.advance(1000)
+  }
+}
+
+type Asked = { kind: string; params: Record<string, string> }
+
+// The omnifocus: links the mod opened, read back into their parts.
+function links(ran: readonly (readonly string[])[]): Asked[] {
+  return ran
+    .filter(argv => argv.some(word => word.startsWith('omnifocus:')))
+    .map(argv => {
+      const url = argv[argv.length - 1] ?? ''
+      const [head = '', query = ''] = url.split('?')
+      const params: Record<string, string> = {}
+
+      for (const pair of query.split('&')) {
+        const [key = '', value = ''] = pair.split('=')
+
+        params[key] = decodeURIComponent(value)
+      }
+
+      return { kind: head.replace('omnifocus:///', ''), params }
+    })
+}
+
+test('ideas go on the roadmap, and → Task turns one into a milestone', async ($, on) => {
+  const { clock, toasts, todos, idOf, fills } = world(on)
+
+  await $.session.start(START)
+
+  const { result } = await $.tool.call({
+    tool: TOOL,
+    ideas: [
+      {
+        project: 'Portal',
+        title: 'Dunkles Design',
+        description: 'Eine dunkle Variante der Startseite.',
+      },
+    ],
+  })
+  const id = idOf('Dunkles Design')
+
+  expect(todos()).toMatchObject([{ kind: 'idea', title: 'Dunkles Design', isMilestone: false }])
+  expect(String(result)).toContain(`Added to the roadmap: [${id}] "Dunkles Design" (Portal).`)
+  expect(toasts).toEqual(['Neue Idee in Portal: Dunkles Design'])
+
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface })
+
+    // The list of to-dos stays empty: an idea is no to-do.
+    expect(await titles(ui)).toEqual([])
+    expect((await ui.find({ key: 'tab:roadmap' }))?.text).toBe('Roadmap 1')
+
+    await ui.press({ key: 'tab:roadmap' })
+
+    expect(await titles(ui)).toEqual(['Dunkles Design'])
+    expect((await ui.find({ key: `task:${id}` }))?.text).toBe('→ Task')
+
+    await ui.press({ key: `chat:${id}` })
+    await ui.press({ key: 'tab:open' })
+    await ui.unmount()
+  }
+
+  expect(fills.at(-1)?.text).toBe(
+    `Löse folgenden Task: Dunkles Design\nEine dunkle Variante der Startseite.\nProjekt: Portal · Roadmap [${id}]`,
+  )
+
+  await clock.advance(1000)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+
+  await ui.press({ key: 'tab:roadmap' })
+  await ui.press({ key: `task:${id}` })
+
+  expect(todos()).toMatchObject([{ kind: 'todo', isMilestone: true, openedAt: NOW + 1000 }])
+  expect(toasts.at(-1)).toBe('Milestone: Dunkles Design')
+  expect(await titles(ui)).toEqual([])
+
+  await ui.press({ key: 'tab:open' })
+
+  expect(await titles(ui)).toEqual(['Dunkles Design'])
+  expect(await ui.find({ type: 'Text', text: '◆ milestone' })).toBeDefined()
+
+  await ui.press({ key: `chat:${id}` })
+
+  expect(fills.at(-1)?.text).toContain(`Projekt: Portal · ToDo [${id}] · milestone`)
+
+  await ui.press({ key: `done:${id}` })
+  await ui.press({ key: 'tab:archive' })
+
+  expect(await archived(ui)).toEqual(['Dunkles Design'])
+  expect(await ui.find({ type: 'Text', text: /milestone/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('Claude promotes ideas, drops them, and is told what was left alone', async ($, on) => {
+  const { clock, todos, idOf } = world(on)
+
+  await $.session.start(START)
+  await $.tool.call({
+    tool: TOOL,
+    ideas: [
+      { project: 'App', title: 'Export als PDF' },
+      { project: 'App', title: 'Teilen-Link' },
+    ],
+  })
+
+  const { result } = await $.tool.call({
+    tool: TOOL,
+    promote: [idOf('Export als PDF')],
+    done: [idOf('Teilen-Link')],
+  })
+
+  expect(todos().find(todo => todo.title === 'Export als PDF')).toMatchObject({
+    kind: 'todo',
+    isMilestone: true,
+  })
+  expect(todos().find(todo => todo.title === 'Teilen-Link')).toMatchObject({
+    kind: 'idea',
+    doneBy: 'claude',
+  })
+  expect(String(result)).toContain(
+    `Now to-dos marked as milestones: [${idOf('Export als PDF')}] "Export als PDF" (App).`,
+  )
+
+  await clock.advance(1000)
+
+  const again = await $.tool.call({ tool: TOOL, promote: [idOf('Export als PDF')] })
+
+  expect(String(again.result)).toContain('Left as they were')
+})
+
+test('a new conversation hears of the roadmap too, and an idea is not doubled', async ($, on) => {
+  const { idOf, todos } = world(on)
+
+  await $.session.start(START)
+  await $.tool.call({
+    tool: TOOL,
+    add: [{ project: 'App', title: 'Release bauen' }],
+    ideas: [{ project: 'App', title: 'Export als PDF' }],
+  })
+
+  const { blocks } = await $.prompt.context({ blocks: [] })
+  const text = blocks[0]?.text ?? ''
+
+  expect(text).toContain(`Open to-dos:\nApp (1 open): [${idOf('Release bauen')}] Release bauen`)
+  expect(text).toContain(
+    `Roadmap ideas, not decided yet:\nApp (1 on the roadmap): [${idOf('Export als PDF')}] Export als PDF`,
+  )
+
+  const { result } = await $.tool.call({ tool: TOOL, ideas: [{ project: 'app', title: 'Export als PDF!' }] })
+
+  expect(String(result)).toContain('Already open, not added again')
+  expect(todos()).toHaveLength(2)
+})
+
+test('/todos idee adds an idea to the roadmap', async ($, on) => {
+  const { todos } = world(on)
+
+  await $.session.start(START)
+  await $.tool.call({ tool: TOOL, add: [{ project: 'Mein Shop', title: 'Eins' }] })
+
+  const { text } = await $.command.run(typed('idee Mein Shop: Gutscheine'))
+
+  expect(text).toBe('Idee in der Roadmap in Mein Shop: Gutscheine\nToDo-Liste geöffnet.')
+  expect(todos().at(-1)).toMatchObject({ kind: 'idea', project: 'Mein Shop', title: 'Gutscheine', addedBy: 'user' })
+})
+
+test('a capture records the chat it came from, by its latest title', async ($, on) => {
+  const { todos, machine, put } = world(on)
+
+  await $.session.start(START)
+  await $.classic.UserPromptSubmit({ prompt: 'los', session_title: 'Shop-Relaunch planen' })
+  await $.tool.call({ tool: TOOL, add: [{ project: 'Mein Shop', title: 'Eins' }] })
+
+  expect(todos()[0]).toMatchObject({ chat: 'Shop-Relaunch planen', session: 'sess-1' })
+
+  // The transcript has the title as it stands, a rename included.
+  machine.transcript = '/home/user/.claude/projects/home/sess-1.jsonl'
+  put(
+    machine.transcript,
+    [
+      JSON.stringify({ type: 'custom-title', customTitle: 'Erster Titel' }),
+      JSON.stringify({ type: 'user', message: { content: 'x' } }),
+      JSON.stringify({ type: 'custom-title', customTitle: 'Shop: Zahlungsarten' }),
+      '',
+    ].join('\n'),
+  )
+  await $.tool.call({ tool: TOOL, add: [{ project: 'Mein Shop', title: 'Zwei' }] })
+
+  expect(todos()[1]?.chat).toBe('Shop: Zahlungsarten')
+})
+
+test('with OmniFocus on, each new to-do goes to its chat\'s project in the folder', async ($, on) => {
+  const { clock, ran, todos, idOf } = world(on)
+
+  await $.session.start(START)
+
+  expect((await $.command.run(typed('omnifocus'))).text).toContain('OmniFocus ist aus')
+  expect((await $.command.run(typed('omnifocus an'))).text).toContain(
+    'OmniFocus ist an: neue ToDos gehen im Ordner „Claude“ in ein Projekt je Chat.',
+  )
+
+  await $.classic.UserPromptSubmit({ prompt: 'los', session_title: 'Shop: Relaunch' })
+  await $.tool.call({
+    tool: TOOL,
+    add: [{ project: 'Mein Shop', title: 'Zahlungsart einrichten', description: 'PayPal und Karte.' }],
+  })
+  await drain(clock)
+
+  const id = idOf('Zahlungsart einrichten')
+
+  expect(links(ran)).toEqual([
+    {
+      kind: 'paste',
+      params: { target: '/folder/Claude', content: 'Shop – Relaunch: @parallel(true) @autodone(false)\n' },
+    },
+    {
+      kind: 'add',
+      params: {
+        name: 'Zahlungsart einrichten',
+        note: `PayPal und Karte.\nClaude: Shop: Relaunch · Mein Shop · ToDo [${id}]`,
+        project: 'Shop – Relaunch',
+        autosave: 'true',
+        'reveal-new-item': 'false',
+      },
+    },
+  ])
+  // OmniFocus 4 by name, in the background.
+  expect(ran.map(argv => argv.slice(0, 4).join(' '))).toEqual([
+    'open -g -b com.omnigroup.OmniFocus4',
+    'open -g -b com.omnigroup.OmniFocus4',
+  ])
+  expect(todos()[0]?.sentAt).toBeGreaterThan(NOW)
+
+  // The next one of the chat goes to the project made before; a milestone
+  // carries its tag.
+  await $.tool.call({ tool: TOOL, ideas: [{ project: 'Mein Shop', title: 'Gutscheine' }] })
+  await $.tool.call({ tool: TOOL, promote: [idOf('Gutscheine')] })
+  await drain(clock)
+
+  expect(links(ran).map(asked => [asked.kind, asked.params.project ?? '', asked.params.context ?? ''])).toEqual([
+    ['paste', '', ''],
+    ['add', 'Shop – Relaunch', ''],
+    ['add', 'Shop – Relaunch', 'milestone'],
+  ])
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+
+  expect(await ui.find({ type: 'Text', text: 'OmniFocus an · Ordner Claude' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'in OmniFocus' })).toBeDefined()
+
+  // Switched off from the pane, nothing more goes.
+  await ui.press({ key: 'omnifocus' })
+  await ui.unmount()
+  await $.tool.call({ tool: TOOL, add: [{ project: 'Mein Shop', title: 'Drei' }] })
+  await drain(clock)
+
+  expect(links(ran)).toHaveLength(3)
+})
+
+test('/todos omnifocus nachsenden hands over the to-dos from before, a project each', async ($, on) => {
+  const { clock, ran, put, todos } = world(on)
+
+  put(
+    FILE,
+    JSON.stringify({
+      v: 1,
+      todos: [
+        { id: 'aaaaa', project: 'Mein Shop', title: 'Alt eins', createdAt: NOW - 5000, doneAt: null },
+        { id: 'bbbbb', project: 'Mein Shop', title: 'Alt zwei', createdAt: NOW - 4000, doneAt: null },
+        { id: 'ccccc', project: 'Garten', title: 'Alt drei', createdAt: NOW - 3000, doneAt: null },
+        { id: 'ddddd', project: 'Garten', title: 'Erledigt', createdAt: NOW - 3000, doneAt: NOW - 1000 },
+        { id: 'eeeee', kind: 'idea', project: 'Garten', title: 'Idee', createdAt: NOW - 3000, doneAt: null },
+      ],
+    }),
+  )
+  await $.session.start(START)
+  await $.command.run(typed('omnifocus an'))
+  await drain(clock)
+
+  // Switched on, only what opens from now on goes by itself.
+  expect(links(ran)).toEqual([])
+  expect((await $.command.run(typed('omnifocus'))).text).toContain('3 noch nicht (/todos omnifocus nachsenden)')
+  expect((await $.command.run(typed('omnifocus nachsenden'))).text).toBe('3 ToDos gehen jetzt nach OmniFocus.')
+
+  await drain(clock)
+
+  expect(links(ran).map(asked => [asked.kind, asked.params.project ?? asked.params.content ?? ''])).toEqual([
+    ['paste', 'Mein Shop: @parallel(true) @autodone(false)\n'],
+    ['add', 'Mein Shop'],
+    ['add', 'Mein Shop'],
+    ['paste', 'Garten: @parallel(true) @autodone(false)\n'],
+    ['add', 'Garten'],
+  ])
+  expect(todos().filter(todo => todo.sentAt !== null).map(todo => todo.id)).toEqual([
+    'aaaaa',
+    'bbbbb',
+    'ccccc',
+  ])
+  expect((await $.command.run(typed('omnifocus nachsenden'))).text).toBe(
+    'Alle offenen ToDos sind schon in OmniFocus.',
+  )
+})
+
+test('a to-do OmniFocus did not take stays to be sent again', async ($, on) => {
+  const { clock, toasts, todos, machine } = world(on)
+
+  await $.session.start(START)
+  await $.command.run(typed('omnifocus an'))
+  machine.isOmniFocusDown = true
+  await $.tool.call({ tool: TOOL, add: [{ project: 'Mein Shop', title: 'Eins' }] })
+  await drain(clock)
+
+  expect(toasts.at(-1)).toContain('OmniFocus ließ sich nicht erreichen')
+  expect(todos()[0]?.sentAt).toBeNull()
+  expect((await $.command.run(typed('omnifocus'))).text).toContain('1 noch nicht')
+})
+
+test('only this session hands over what it captured', async ($, on) => {
+  const { clock, ran, put } = world(on)
+
+  put(
+    FILE,
+    JSON.stringify({
+      v: 1,
+      omnifocus: { isOn: true, folder: 'Claude', since: NOW - 10_000, projects: [] },
+      todos: [
+        { id: 'other', project: 'Garten', title: 'Von nebenan', session: 'sess-2', createdAt: NOW - 1000, doneAt: null },
+      ],
+    }),
+  )
+  await $.session.start(START)
+  await drain(clock)
+
+  expect(links(ran)).toEqual([])
 })

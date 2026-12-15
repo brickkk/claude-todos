@@ -1,8 +1,8 @@
 # project-todos
 
-Ein Mod für Claude Code: Er führt eine ToDo-Liste je Projekt. Claude trägt selbst ein, was nach einer Antwort offen bleibt, und du hakst es in einem Panel ab. So geht nichts verloren, wenn die Session endet.
+Ein Mod für Claude Code: Er führt je Projekt eine ToDo-Liste und eine Roadmap. Claude trägt selbst ein, was nach einer Antwort offen bleibt, und sammelt Ideen auf der Roadmap; du hakst im Panel ab. So geht nichts verloren, wenn die Session endet. Auf dem Mac landen neue ToDos auf Wunsch von selbst in OmniFocus.
 
-*In English: a Claude Code mod that keeps a to-do list per project. Claude records what its replies leave open, and you tick items off in a panel. The panel and all texts are in German.*
+*In English: a Claude Code mod that keeps a to-do list and a roadmap per project. Claude records what its replies leave open and collects ideas on the roadmap; you tick items off in a panel. On a Mac, new to-dos can go to OmniFocus by themselves. The panel and all texts are in German.*
 
 ## Installieren
 
@@ -20,57 +20,79 @@ claude plugin install project-todos --marketplace brickkk/claude-todos
 
 In der Desktop-App, wo `/plugin` nicht läuft: auf + neben dem Eingabefeld klicken, dann Plugins, „Add marketplace“ mit `brickkk/claude-todos`, dann „Add plugin“.
 
-Gebaut und getestet mit Claude Code 2.1.330. Deutlich ältere Versionen kennen Mods dieser Art noch nicht.
+Gebaut und getestet mit Claude Code 2.1.345. Deutlich ältere Versionen kennen Mods dieser Art noch nicht.
 
 ## Was erfasst wird
 
-Claude bekommt ein Werkzeug (`mcp__project-todos__update`) und eine kurze Regel im System-Prompt. Bevor es eine Antwort schickt, die etwas offen lässt, legt es dafür ToDos an:
+Claude bekommt ein Werkzeug (`mcp__project-todos__update`) und eine kurze Regel im System-Prompt.
+
+**ToDos.** Bevor Claude eine Antwort schickt, die etwas offen lässt, legt es dafür ToDos an:
 
 - ein Schritt, den nur du gehen kannst (Konto, Zahlung, Klick in einer Verwaltung, Gerät, Anruf),
 - eine Entscheidung oder Antwort, die noch aussteht,
 - eine Folgearbeit, die Claude genannt, aber nicht gemacht hat,
 - etwas Unfertiges, Unveröffentlichtes oder Ungeprüftes.
 
-Jedes ToDo hat ein Projekt, einen Titel, eine Beschreibung und, wo es passt, einen Link auf eine Datei, ein Artefakt oder eine Seite. Nicht erfasst werden Rückfragen, auf die Claude gerade wartet, bloße Ideen und Randbemerkungen.
+**Roadmap.** Ideen und Feature-Vorschläge, deine wie Claudes, über die noch niemand entschieden hat, kommen auf die Roadmap statt auf die ToDo-Liste.
 
-Erledigt Claude später ein ToDo oder sagst du, dass es erledigt ist, hakt Claude es ab. Jede neue Unterhaltung erfährt zu Beginn, was offen ist.
+Jeder Eintrag hat ein Projekt, einen Titel, eine Beschreibung und, wo es passt, einen Link auf eine Datei, ein Artefakt oder eine Seite. Nicht erfasst werden Rückfragen, auf die Claude gerade wartet, und Randbemerkungen.
+
+Erledigt Claude später einen Eintrag oder sagst du, dass er erledigt ist, hakt Claude ihn ab. Sagst du, dass eine Idee umgesetzt werden soll, macht Claude daraus ein ToDo mit der Markierung „milestone“. Jede neue Unterhaltung erfährt zu Beginn, was offen ist und was auf der Roadmap steht.
 
 Das Werkzeug schreibt nur die ToDo-Datei und fragt deshalb nicht nach einer Freigabe. Subagenten bekommen es nicht.
 
 ## Projekte
 
-Ein Projekt ist ein Name, kein Ordner: Claude ordnet jedes ToDo dem Projekt zu, um das es geht („Website“, „Buchhaltung“). Das passt auch dann, wenn alle Sessions im selben Ordner laufen. Schreibweisen werden zusammengeführt: „mein-shop“ und „Mein Shop“ sind dasselbe Projekt.
+Ein Projekt ist ein Name, kein Ordner: Claude ordnet jeden Eintrag dem Projekt zu, um das es geht („Website“, „Buchhaltung“). Das passt auch dann, wenn alle Sessions im selben Ordner laufen. Schreibweisen werden zusammengeführt: „mein-shop“ und „Mein Shop“ sind dasselbe Projekt.
 
 ## Das Panel
 
-`/todos` öffnet es. In der Desktop-App erscheint es außerdem von selbst als kleines Widget, sobald Claude in der Session ein ToDo erfasst.
+`/todos` öffnet es. In der Desktop-App erscheint es außerdem von selbst als kleines Widget, sobald Claude in der Session etwas erfasst.
 
 | Bedienung | Wirkung |
 | --- | --- |
-| ☐ | Checkbox: hakt das ToDo ab; es verschwindet aus der Liste und liegt im Archiv |
-| ⚐ / ⚑ | markiert das ToDo; Markierte stehen oben |
-| Offen / Archiv | wechselt zwischen offenen und erledigten ToDos |
-| ↩ im Archiv | holt ein ToDo zurück in die offene Liste |
-| Projektwahl | zeigt ein Projekt oder alle; bei „Alle Projekte“ stehen die Markierten aller Projekte zuerst |
-| In den Chat | legt das ToDo als Aufgabe ins Eingabefeld der Session: „Löse folgenden Task: …“ mit Beschreibung, Link, Projekt und Listen-Kennung. Was dort schon steht, bleibt stehen; abgeschickt wird nichts |
+| Offen / Roadmap / Archiv | wechselt zwischen offenen ToDos, Ideen und Erledigtem |
+| ☐ | Checkbox: hakt den Eintrag ab; er verschwindet aus der Liste und liegt im Archiv |
+| ⚐ / ⚑ | markiert den Eintrag; Markierte stehen oben |
+| In den Chat | legt den Eintrag als Aufgabe ins Eingabefeld der Session: „Löse folgenden Task: …“ mit Beschreibung, Link, Projekt und Kennung. Was dort schon steht, bleibt stehen; abgeschickt wird nichts |
+| → Task | nur auf der Roadmap: macht aus der Idee ein ToDo mit der Markierung ◆ milestone |
+| ↩ im Archiv | holt einen Eintrag zurück, ein ToDo in die Liste, eine Idee auf die Roadmap |
+| Projektwahl | zeigt ein Projekt oder alle; bei „Alle Projekte“ stehen die Markierten aller Projekte zuerst, danach jedes Projekt mit einem Balken, wie viel davon erledigt ist |
 | ↗ | folgt dem Link: Seiten im Browser, Dokumente in ihrem Programm, jede andere Datei wird in ihrem Ordner gezeigt (nie ausgeführt) |
-| Eingabefeld | legt ein ToDo im gezeigten Projekt an |
+| Eingabefeld | legt im gezeigten Projekt ein ToDo an, auf der Roadmap eine Idee |
+| OmniFocus ein- / ausschalten | unten im Panel, nur auf dem Mac |
 
-Das Archiv zeigt das zuletzt Erledigte zuerst, mit Datum und dem Hinweis, wenn Claude abgehakt hat.
+Das Archiv zeigt das zuletzt Erledigte zuerst, mit Datum und dem Hinweis, wenn Claude abgehakt hat. Die Farben sind die von Claude Code und folgen dessen hellem oder dunklem Theme.
 
 Solange das Panel offen ist, sieht es alle fünf Sekunden nach, ob eine andere Session die Liste geändert hat.
 
-## Befehl
+## Befehle
 
 | Befehl | Wirkung |
 | --- | --- |
 | `/todos` | öffnet das Panel |
 | `/todos Titel` | legt ein ToDo an: im gezeigten Projekt, sonst im zuletzt von Claude benutzten, sonst unter „Allgemein“ |
 | `/todos Projekt: Titel` | legt es in dem genannten Projekt an, wenn es das Projekt schon gibt |
+| `/todos idee Titel` | legt eine Idee auf der Roadmap an, ebenso mit `Projekt: Titel` |
+| `/todos omnifocus` | sagt, ob und wohin ToDos nach OmniFocus gehen |
+| `/todos omnifocus an` / `aus` | schaltet die Übergabe ein oder aus |
+| `/todos omnifocus nachsenden` | übergibt alle offenen ToDos, die noch nicht in OmniFocus sind |
+| `/todos omnifocus ordner Name` | wählt den OmniFocus-Ordner; `-` statt eines Namens heißt: ohne Ordner |
+
+## OmniFocus
+
+Auf dem Mac gehen neue ToDos auf Wunsch von selbst nach OmniFocus: in einen Ordner (Standard „Claude“), darin in ein Projekt je Claude-Chat, das so heißt wie der Chat. ToDos, deren Chat der Mod nicht kennt, etwa ältere, kommen in ein Projekt mit dem Namen ihres ToDo-Projekts. Ein Milestone trägt den Tag „milestone“, die Notiz jeder Aufgabe nennt Beschreibung, Link, Chat und Kennung.
+
+- OmniFocus 4 reicht in der Standard-Version. Der Mod nutzt nur die Links von OmniFocus (`omnifocus:///paste` und `omnifocus:///add`), kein AppleScript und keine Omni Automation; beides braucht OmniFocus Pro.
+- Den Ordner einmal in OmniFocus anlegen. Fehlt er, legt OmniFocus statt des Ordners ein Projekt mit dem Namen „/folder/…“ an.
+- Die Übergabe geht nur in eine Richtung: Was du in OmniFocus abhakst, bleibt im Panel offen, und umgekehrt. Ohne OmniFocus Pro kann der Mod dort nichts lesen oder abhaken.
+- Für jedes neue Projekt zeigt OmniFocus dieses Projekt einmal an; Aufgaben kommen danach still dazu, ohne dass sich OmniFocus nach vorn drängt.
+- Doppelpunkte in Chat-Namen werden zu Gedankenstrichen, weil OmniFocus sie als Gliederung liest.
+- Eingeschaltet gehen nur ToDos, die danach entstehen. Den Bestand schickt `/todos omnifocus nachsenden`.
 
 ## Wo die Daten liegen
 
-Alle ToDos stehen in einer Datei: `~/.claude/project-todos/todos.json`. Sie gehört dir, nicht dem Mod: Sie bleibt, wenn du den Mod entfernst oder neu installierst, und du kannst sie sichern oder von Hand ändern. Ist sie kein gültiges JSON mehr, rührt der Mod sie nicht an und meldet das.
+Alle Einträge und die OmniFocus-Einstellung stehen in einer Datei: `~/.claude/project-todos/todos.json`. Sie gehört dir, nicht dem Mod: Sie bleibt, wenn du den Mod entfernst oder neu installierst, und du kannst sie sichern oder von Hand ändern. Ist sie kein gültiges JSON mehr, rührt der Mod sie nicht an und meldet das.
 
 ## Optionen
 
@@ -90,7 +112,7 @@ Der Schlüssel hängt davon ab, wie der Mod geladen wird: `project-todos@project
 
 | Option | Standard | Bedeutung |
 | --- | --- | --- |
-| `auto_open` | `capture` | `capture`: Das Panel erscheint in der Desktop-App als Widget, sobald Claude ein ToDo erfasst. `start`: schon beim Start einer Session, wenn etwas offen ist. `never`: nur über `/todos`. |
+| `auto_open` | `capture` | `capture`: Das Panel erscheint in der Desktop-App als Widget, sobald Claude etwas erfasst. `start`: schon beim Start einer Session, wenn etwas offen ist. `never`: nur über `/todos`. |
 | `data_dir` | leer | Ordner für `todos.json`, etwa ein synchronisierter Ordner. Leer bedeutet `~/.claude/project-todos`. |
 
 ## Aktualisieren
@@ -114,6 +136,8 @@ Eine laufende Session behält die Fassung des Mods, mit der sie gestartet ist. N
 
 Ein Mod kann sich nicht selbst neu laden: Claude Code nimmt `/reload-plugins` nur von der Person an der Tastatur an.
 
+Eine Session mit einer Fassung vor 0.3.0 kennt Roadmap und OmniFocus nicht: Schreibt sie die Liste, gehen deren Angaben verloren. Solche Sessions deshalb neu laden.
+
 ## Entwickeln
 
 Im Ordner des Mods:
@@ -126,16 +150,16 @@ claude plugin validate .
 claude plugin test .
 ```
 
-Aufbau: `hooks/board.ts` ist die Liste als reine Daten (anlegen, abhaken, sortieren, Texte für Claude), `hooks/register.tsx` die Hooks und das Panel, `types/index.d.ts` die Form der Daten.
+Aufbau: `hooks/board.ts` ist die Liste als reine Daten (anlegen, abhaken, befördern, sortieren, Texte für Claude, OmniFocus-Links), `hooks/register.tsx` die Hooks und das Panel, `types/index.d.ts` die Form der Daten.
 
 Der Hinweis auf eine veraltete Fassung vergleicht die Versionsnummer in `.claude-plugin/plugin.json`. Wer den Mod ändert, erhöht sie deshalb als Letztes, nach den Tests. Mit eingeschalteter Ordner-Überwachung lädt jede Session jede gespeicherte Änderung, auch eine halbfertige: Größere Umbauten deshalb in einer Kopie des Ordners machen und testen, dann in einem Schritt zurückkopieren.
 
 Unter `dev/` liegen Werkzeuge für Läufe mit der echten Engine, ohne Modell-Login (macOS, mit der CLI der Claude-Desktop-App):
 
-- `dev/harness.py` treibt die CLI ohne Oberfläche; mit `dev/probe` als zweitem Plugin-Ordner spielt ein Probe-Mod die Modellantwort vor (`probe-call {"add":[…]}` ruft das Werkzeug mit diesem Input auf). Ein Prompt `@sh <Befehl>` führt den Befehl zwischen zwei Prompts lokal aus.
+- `dev/harness.py` treibt die CLI ohne Oberfläche; mit `dev/probe` als zweitem Plugin-Ordner spielt ein Probe-Mod die Modellantwort vor (`probe-call {"add":[…]}` ruft das Werkzeug mit diesem Input auf). Ein Prompt `@sh <Befehl>` führt den Befehl zwischen zwei Prompts lokal aus; `/rename Name` gibt der Session einen Chat-Namen.
 - `dev/terminal.py` startet die CLI in einem Pseudo-Terminal, `dev/screen.py` zeigt die Aufzeichnung als Textbild: so sieht man das Panel, wie das Terminal es zeichnet.
 
-Für solche Läufe `CLAUDE_CONFIG_DIR` auf einen Wegwerf-Ordner setzen, sonst landen Test-ToDos in der echten Liste.
+Für solche Läufe `CLAUDE_CONFIG_DIR` auf einen Wegwerf-Ordner setzen, sonst landen Test-Einträge in der echten Liste. Mit eingeschaltetem OmniFocus landen sie dort trotzdem: Test-Projekte danach in OmniFocus löschen.
 
 ## Entfernen
 
@@ -143,7 +167,7 @@ Für solche Läufe `CLAUDE_CONFIG_DIR` auf einen Wegwerf-Ordner setzen, sonst la
 claude plugin uninstall project-todos@project-todos
 ```
 
-Steht der Ordner in `CLAUDE_CODE_PLUGIN_DIRS`, lädt Claude Code den Mod weiter: dann auch die beiden Zeilen unter `env` in `~/.claude/settings.json` löschen. Die Datei mit den ToDos bleibt in jedem Fall liegen.
+Steht der Ordner in `CLAUDE_CODE_PLUGIN_DIRS`, lädt Claude Code den Mod weiter: dann auch die beiden Zeilen unter `env` in `~/.claude/settings.json` löschen. Die Datei mit den Einträgen bleibt in jedem Fall liegen.
 
 ## Lizenz
 

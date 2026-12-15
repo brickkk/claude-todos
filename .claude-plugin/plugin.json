@@ -1,7 +1,7 @@
 {
   "name": "project-todos",
-  "version": "0.2.0",
-  "description": "Erfasst offene Punkte aus Claudes Antworten als ToDo-Liste je Projekt. Panel zum Abhaken, Markieren und Reaktivieren aus dem Archiv.",
+  "version": "0.3.0",
+  "description": "Erfasst offene Punkte aus Claudes Antworten als ToDo-Liste je Projekt, sammelt Ideen auf einer Roadmap und gibt neue ToDos auf Wunsch an OmniFocus weiter. Panel zum Abhaken, Markieren und Reaktivieren.",
   "author": {
     "name": "brickkk",
     "url": "https://github.com/brickkk"

@@ -4,6 +4,10 @@ Ein Mod für Claude Code: Er führt je Projekt eine ToDo-Liste und eine Roadmap.
 
 *In English: a Claude Code mod that keeps a to-do list and a roadmap per project. Claude records what its replies leave open and collects ideas on the roadmap; you tick items off in a panel. On a Mac, new to-dos can go to OmniFocus by themselves. The panel and all texts are in German.*
 
+![Das Panel mit einem Beispielprojekt: drei offene ToDos, davon eines markiert, und zwei Milestones aus der Roadmap](docs/panel.png)
+
+*Das Panel im Terminal, mit einem Beispielprojekt. In der Desktop-App zeichnet Claude Code es in seinem eigenen Stil.*
+
 ## Installieren
 
 Am Prompt einer Terminal-Session:
@@ -158,6 +162,7 @@ Unter `dev/` liegen Werkzeuge für Läufe mit der echten Engine, ohne Modell-Log
 
 - `dev/harness.py` treibt die CLI ohne Oberfläche; mit `dev/probe` als zweitem Plugin-Ordner spielt ein Probe-Mod die Modellantwort vor (`probe-call {"add":[…]}` ruft das Werkzeug mit diesem Input auf). Ein Prompt `@sh <Befehl>` führt den Befehl zwischen zwei Prompts lokal aus; `/rename Name` gibt der Session einen Chat-Namen.
 - `dev/terminal.py` startet die CLI in einem Pseudo-Terminal, `dev/screen.py` zeigt die Aufzeichnung als Textbild: so sieht man das Panel, wie das Terminal es zeichnet.
+- `dev/shot.py` macht aus einer solchen Aufzeichnung ein PNG des Panels in seinen Farben, wie das Bild oben (braucht Google Chrome; die Aufzeichnung mit `COLORTERM=truecolor` und `FORCE_HYPERLINK=1` machen).
 
 Für solche Läufe `CLAUDE_CONFIG_DIR` auf einen Wegwerf-Ordner setzen, sonst landen Test-Einträge in der echten Liste. Mit eingeschaltetem OmniFocus landen sie dort trotzdem: Test-Projekte danach in OmniFocus löschen.
 

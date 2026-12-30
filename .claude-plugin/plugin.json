@@ -1,6 +1,6 @@
 {
   "name": "project-todos",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Erfasst offene Punkte aus Claudes Antworten als ToDo-Liste je Projekt, sammelt Ideen auf einer Roadmap und gibt neue ToDos auf Wunsch an OmniFocus weiter. Panel zum Abhaken, Markieren und Reaktivieren.",
   "author": {
     "name": "brickkk",
@@ -14,9 +14,10 @@
     "auto_open": {
       "type": "string",
       "title": "Panel von selbst zeigen",
-      "description": "capture: sobald Claude in dieser Session ein ToDo erfasst (in der Desktop-App als kleines Widget). start: schon beim Start der Session, wenn etwas offen ist. never: nur über /todos.",
-      "default": "capture",
+      "description": "always (Standard): als ganzes Panel bei jedem Start einer Session, sobald ein ToDo oder Milestone offen ist, auch nach einem Neustart oder wenn die Desktop-App die Session pausiert hatte, und bei jeder Erfassung; von Hand geschlossen bleibt es zu bis zur nächsten Erfassung. capture: nur sobald Claude in dieser Session etwas erfasst (in der Desktop-App als kleines Widget). start: dazu schon beim Start, als Widget. never: nur über /todos.",
+      "default": "always",
       "options": [
+        "always",
         "capture",
         "start",
         "never"

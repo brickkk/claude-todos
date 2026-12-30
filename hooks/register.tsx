@@ -183,7 +183,7 @@ const view = atom({ plugin: 'project-todos', key: 'view' } as const, START, {
 // The options, and what this load of the module worked out: they start over at
 // a reload, and each is found again on first use.
 let folder = ''
-let opens = 'capture'
+let opens = 'always'
 let file = ''
 let watch: Timer | undefined
 let isMac = false
@@ -198,6 +198,11 @@ let current = ''
 
 // The chat's title as the last prompt, or the session's start, gave it.
 let chatTitle = ''
+
+// Whether the person closed the pane by hand since this session started: in
+// `always` it then stays closed until something new is captured or the
+// session starts again.
+let isClosedByHand = false
 
 // The OmniFocus hand-over: its next step, and whether it takes every due
 // to-do or only those captured in this session.
@@ -369,16 +374,27 @@ function watchFile($: EngineInterface): void {
   })
 }
 
+/** Whether the list holds an open to-do, a milestone included. */
+function hasOpen(todos: readonly Todo[]): boolean {
+  return todos.some(todo => todo.kind === 'todo' && todo.doneAt === null)
+}
+
 /**
- * Opens the pane. Asked for by the person it opens whole; opened by a capture
- * it starts as a widget, and only where the desktop app draws one.
+ * Opens the pane. Asked for by the person it opens whole and takes the keys.
+ * In `always` it opens whole, wherever a surface places panes; with no
+ * surface attached yet it waits, and shows once one is. Opened by a capture
+ * otherwise it starts as a widget, and only where the desktop app draws one.
  */
-async function show($: EngineInterface, isAsked: boolean): Promise<boolean> {
+async function show(
+  $: EngineInterface,
+  how: 'asked' | 'always' | 'capture',
+): Promise<boolean> {
   const isUp = (await $.ui.panes()).some(pane => pane.id === PANE)
 
-  if (isAsked) {
+  if (how === 'asked') {
     const { isPlaced } = await $.ui.open({ id: PANE, title: TITLE, focus: true })
 
+    isClosedByHand = false
     watchFile($)
     void lookForNewer($)
 
@@ -389,6 +405,14 @@ async function show($: EngineInterface, isAsked: boolean): Promise<boolean> {
     watchFile($)
 
     return true
+  }
+
+  if (how === 'always') {
+    const { isPlaced } = await $.ui.open({ id: PANE, title: TITLE })
+
+    watchFile($)
+
+    return isPlaced
   }
 
   if (!(await $.session.surfaces()).includes('desktop')) {
@@ -633,8 +657,9 @@ async function serve(
     $.ui.toast(line)
   }
 
-  if (outcome.added.length + outcome.ideas.length > 0 && opens !== 'never') {
-    void show($, false).catch(() => undefined)
+  if (outcome.added.length + outcome.ideas.length + outcome.promoted.length > 0 && opens !== 'never') {
+    isClosedByHand = false
+    void show($, opens === 'always' ? 'always' : 'capture').catch(() => undefined)
   }
 
   if (next.omnifocus.isOn && outcome.added.length + outcome.promoted.length > 0) {
@@ -923,7 +948,7 @@ async function omnifocusCommand($: EngineInterface, words: string): Promise<stri
 
 export const register: Register = (on, options) => {
   folder = typeof options.data_dir === 'string' ? options.data_dir : ''
-  opens = typeof options.auto_open === 'string' ? options.auto_open : 'capture'
+  opens = typeof options.auto_open === 'string' ? options.auto_open : 'always'
   file = ''
 
   on('session.start', async ($, e, next) => {
@@ -949,11 +974,17 @@ export const register: Register = (on, options) => {
       // This copy is the folder's: a note an earlier copy left is out of date.
       await lookForNewer($)
 
-      const { omnifocus } = await sync($)
+      const { todos, omnifocus } = await sync($)
 
       // A pane that stayed up through a reload is watched again.
       if ((await $.ui.panes()).some(pane => pane.id === PANE)) {
         watchFile($)
+      }
+
+      // A session starts afresh after a restart, and after the desktop app
+      // paused it to save memory: in `always` the pane is opened again.
+      if (opens === 'always' && hasOpen(todos)) {
+        void show($, 'always').catch(() => undefined)
       }
 
       // What this session captured before a reload, and has not handed over yet.
@@ -1048,7 +1079,7 @@ export const register: Register = (on, options) => {
       const made =
         typed === '' ? undefined : await addByHand($, isIdea ? rest : typed, '', isIdea ? 'idea' : 'todo')
       const { todos } = await sync($)
-      const isPlaced = await show($, true)
+      const isPlaced = await show($, 'asked')
       const head =
         made === undefined
           ? ''
@@ -1066,21 +1097,38 @@ export const register: Register = (on, options) => {
     }
   })
 
-  if (opens === 'start') {
+  if (opens === 'start' || opens === 'always') {
+    // In `always` a surface that attaches finds the pane open, unless the person
+    // closed it; in `start` the desktop app gets the widget.
     on('session.attach', async ($, e, next) => {
       const attached = await next(e)
+      const isAlways = opens === 'always'
 
-      if (e.surface === 'desktop') {
+      if (isAlways ? !isClosedByHand : e.surface === 'desktop') {
         void sync($)
-          .then(({ todos }) =>
-            todos.some(todo => todo.doneAt === null) ? show($, false) : false,
-          )
+          .then(({ todos }) => {
+            if (isAlways) {
+              return hasOpen(todos) ? show($, 'always') : false
+            }
+
+            return todos.some(todo => todo.doneAt === null) ? show($, 'capture') : false
+          })
           .catch(() => undefined)
       }
 
       return attached
     })
   }
+
+  // A close by the person's own hand is theirs: `always` leaves the pane shut
+  // until something new is captured or the session starts again.
+  on('ui.close', ($, e, next) => {
+    if (e.id === PANE && e.origin.kind === 'person') {
+      isClosedByHand = true
+    }
+
+    return next(e)
+  })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Button, Input, Link, Select, Text } = $.ui.resolve(e)

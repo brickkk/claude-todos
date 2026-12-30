@@ -124,6 +124,15 @@ function world(
 
     return { value: isPlaced ? { isPlaced } : { isPlaced, reason: 'no-surface' } }
   })
+  on('ui.close', (_, e) => {
+    const at = opened.findIndex(pane => pane.id === e.id)
+
+    if (at >= 0) {
+      opened.splice(at, 1)
+    }
+
+    return { value: undefined }
+  })
   on('ui.panes', () => ({
     value: opened.map(pane => ({
       id: pane.id,
@@ -198,7 +207,7 @@ function world(
   }
 }
 
-test('a to-do Claude adds is stored, reported, announced and drawn on every surface', async ($, on) => {
+test('with auto_open capture, a to-do Claude adds is stored, reported, announced and drawn on every surface', { options: { auto_open: 'capture' } }, async ($, on) => {
   const { clock, toasts, opened, todos } = world(on)
 
   await $.session.start(START)
@@ -787,7 +796,7 @@ test('with auto_open never, a capture opens nothing', { options: { auto_open: 'n
   expect(toasts).toEqual(['Neu in App: Eins'])
 })
 
-test('a capture opens no pane by itself where there is no widget', async ($, on) => {
+test('with auto_open capture, a capture opens no pane by itself where there is no widget', { options: { auto_open: 'capture' } }, async ($, on) => {
   const { clock, opened } = world(on, { surfaces: ['terminal'] })
 
   await $.session.start(START)
@@ -1153,4 +1162,99 @@ test('only this session hands over what it captured', async ($, on) => {
   await drain(clock)
 
   expect(links(ran)).toEqual([])
+})
+
+const OPEN_LIST = JSON.stringify({
+  v: 1,
+  todos: [
+    { id: 'aaaaa', project: 'App', title: 'Eins', createdAt: NOW - 1000, doneAt: null },
+    { id: 'bbbbb', kind: 'idea', project: 'App', title: 'Idee', createdAt: NOW - 1000, doneAt: null },
+  ],
+})
+
+test('with auto_open always, the pane opens whole at the start while a to-do is open', { options: { auto_open: 'always' } }, async ($, on) => {
+  const { clock, opened, put } = world(on, { surfaces: ['terminal'] })
+
+  put(FILE, OPEN_LIST)
+  await $.session.start(START)
+  await clock.settle()
+
+  // Whole, not as a widget, and without taking the keys.
+  expect(opened).toEqual([{ id: 'todos', title: 'ToDos' }])
+})
+
+test('with auto_open always, a list with nothing open opens no pane', { options: { auto_open: 'always' } }, async ($, on) => {
+  const { clock, opened, put } = world(on)
+
+  // An idea alone is no to-do; a done to-do is in the archive.
+  put(
+    FILE,
+    JSON.stringify({
+      v: 1,
+      todos: [
+        { id: 'aaaaa', project: 'App', title: 'Eins', createdAt: NOW - 1000, doneAt: NOW - 500 },
+        { id: 'bbbbb', kind: 'idea', project: 'App', title: 'Idee', createdAt: NOW - 1000, doneAt: null },
+      ],
+    }),
+  )
+  await $.session.start(START)
+  await $.session.attach({ surface: 'desktop', clientId: 'desktop:default' })
+  await clock.settle()
+
+  expect(opened).toEqual([])
+})
+
+test('with auto_open always, a pane the app dropped is back when a surface attaches', { options: { auto_open: 'always' } }, async ($, on) => {
+  const { clock, opened, put } = world(on)
+
+  put(FILE, OPEN_LIST)
+  await $.session.start(START)
+  await clock.settle()
+
+  expect(opened).toHaveLength(1)
+
+  // The surface lost the pane; the next one to attach opens it again.
+  opened.length = 0
+  await $.session.attach({ surface: 'desktop', clientId: 'desktop:default' })
+  await clock.settle()
+
+  expect(opened).toEqual([{ id: 'todos', title: 'ToDos' }])
+
+  // A capture opens it whole too, not as a widget.
+  opened.length = 0
+  await $.tool.call({ tool: TOOL, add: [{ project: 'App', title: 'Zwei' }] })
+  await clock.settle()
+
+  expect(opened).toEqual([{ id: 'todos', title: 'ToDos' }])
+})
+
+test('with auto_open always, a new start opens the pane again', { options: { auto_open: 'always' } }, async ($, on) => {
+  const { clock, opened, put } = world(on)
+
+  put(FILE, OPEN_LIST)
+  await $.session.start(START)
+  await clock.settle()
+  opened.length = 0
+
+  // A restart, or the desktop app waking a session it paused.
+  await $.session.start(START)
+  await clock.settle()
+
+  expect(opened).toEqual([{ id: 'todos', title: 'ToDos' }])
+})
+
+test('by default the pane opens whole at the start, and with a capture where no widget is drawn', async ($, on) => {
+  const { clock, opened, put } = world(on, { surfaces: ['terminal'] })
+
+  put(FILE, OPEN_LIST)
+  await $.session.start(START)
+  await clock.settle()
+
+  expect(opened).toEqual([{ id: 'todos', title: 'ToDos' }])
+
+  opened.length = 0
+  await $.tool.call({ tool: TOOL, add: [{ project: 'App', title: 'Zwei' }] })
+  await clock.settle()
+
+  expect(opened).toEqual([{ id: 'todos', title: 'ToDos' }])
 })

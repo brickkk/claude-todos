@@ -24,7 +24,7 @@ claude plugin install project-todos --marketplace brickkk/claude-todos
 
 In der Desktop-App, wo `/plugin` nicht läuft: auf + neben dem Eingabefeld klicken, dann Plugins, „Add marketplace“ mit `brickkk/claude-todos`, dann „Add plugin“.
 
-Gebaut und getestet mit Claude Code 2.1.345. Deutlich ältere Versionen kennen Mods dieser Art noch nicht.
+Gebaut mit Claude Code 2.1.345, zuletzt getestet mit 2.1.358. Deutlich ältere Versionen kennen Mods dieser Art noch nicht.
 
 ## Was erfasst wird
 
@@ -51,7 +51,7 @@ Ein Projekt ist ein Name, kein Ordner: Claude ordnet jeden Eintrag dem Projekt z
 
 ## Das Panel
 
-`/todos` öffnet es. In der Desktop-App erscheint es außerdem von selbst als kleines Widget, sobald Claude in der Session etwas erfasst.
+`/todos` öffnet es. Von selbst geht es beim Start jeder Session auf, sobald ein ToDo oder Milestone offen ist, auch nach einem Neustart von Claude, und sobald Claude etwas Neues erfasst. Schließt du es von Hand, bleibt es in dieser Session zu, bis Claude wieder etwas erfasst. Im Terminal zeigt Claude Code ein Panel, das sich von selbst öffnet, erst ab 144 Spalten Breite (110, wenn du es schon einmal mit `/todos` geöffnet hast). Wann es von selbst aufgeht, stellt die Option `auto_open` ein (siehe „Optionen“).
 
 | Bedienung | Wirkung |
 | --- | --- |
@@ -116,8 +116,12 @@ Der Schlüssel hängt davon ab, wie der Mod geladen wird: `project-todos@project
 
 | Option | Standard | Bedeutung |
 | --- | --- | --- |
-| `auto_open` | `capture` | `capture`: Das Panel erscheint in der Desktop-App als Widget, sobald Claude etwas erfasst. `start`: schon beim Start einer Session, wenn etwas offen ist. `never`: nur über `/todos`. |
+| `auto_open` | `always` | `always`: Das ganze Panel öffnet sich beim Start jeder Session, sobald ein ToDo oder Milestone offen ist, auch nach einem Neustart von Claude und wenn die Desktop-App die Session pausiert hatte, und sobald Claude etwas erfasst. Schließt du es von Hand, bleibt es zu, bis Claude etwas Neues erfasst oder die Session neu startet. `capture`: nur sobald Claude etwas erfasst, in der Desktop-App als kleines Widget. `start`: dazu schon beim Start einer Session, ebenfalls als Widget. `never`: nur über `/todos`. |
 | `data_dir` | leer | Ordner für `todos.json`, etwa ein synchronisierter Ordner. Leer bedeutet `~/.claude/project-todos`. |
+
+### Warum das Panel zugeht
+
+Ein Panel gehört zum laufenden Prozess einer Session. Die Desktop-App pausiert Sessions, die eine Weile ruhen, sobald zu viele laufen oder der Speicher knapp wird, und startet sie neu, wenn du zu ihnen zurückkehrst; ebenso nach einem Neustart der App. Der neue Prozess hat kein Panel mehr. Mit dem Standardwert `always` öffnet der Mod es bei jedem solchen Start wieder.
 
 ## Aktualisieren
 

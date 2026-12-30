@@ -925,3 +925,137 @@ export function taskLink(todo: Todo, project: string): string {
     .map(([key, value]) => `${key}=${encodeURIComponent(value)}`)
     .join('&')}`
 }
+
+function touchOf(todo: Todo): number {
+  return Math.max(todo.createdAt, todo.openedAt, todo.doneAt ?? 0)
+}
+
+/**
+ * The project a session works on as the list records it: that of the item it
+ * touched last, found by the session's id, else by its chat's title; '' when
+ * the list knows neither.
+ */
+export function projectOfSession(todos: readonly Todo[], origin: Origin): string {
+  const tests: ((todo: Todo) => boolean)[] = [
+    todo => origin.session !== '' && todo.session === origin.session,
+    todo => origin.chat !== '' && todo.chat === origin.chat,
+  ]
+
+  for (const isMine of tests) {
+    let latest: Todo | undefined
+
+    for (const todo of todos) {
+      if (isMine(todo) && (latest === undefined || touchOf(todo) > touchOf(latest))) {
+        latest = todo
+      }
+    }
+
+    if (latest !== undefined) {
+      return slug(latest.project)
+    }
+  }
+
+  return ''
+}
+
+/** A text's words: letters and digits in lower case, accents dropped, one space between. */
+function wordsOf(text: string): string {
+  return text
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+}
+
+/**
+ * The project a chat's title names: the longest project name, at least three
+ * letters long, that stands in it as words of their own; '' for none. The
+ * loose pile is no project.
+ */
+export function projectInTitle(projects: readonly Project[], title: string): string {
+  const said = ` ${wordsOf(title)} `
+  let found = ''
+  let length = 0
+
+  for (const one of projects) {
+    const name = wordsOf(one.name)
+
+    if (
+      name.length >= 3 &&
+      name.length > length &&
+      one.slug !== slug(LOOSE) &&
+      said.includes(` ${name} `)
+    ) {
+      found = one.slug
+      length = name.length
+    }
+  }
+
+  return found
+}
+
+/** Which project each session and each chat last worked on, and when. */
+export type Homes = {
+  sessions: Record<string, [string, number]>
+  chats: Record<string, [string, number]>
+}
+
+function pairsOf(value: unknown): Record<string, [string, number]> {
+  const pairs: Record<string, [string, number]> = {}
+
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return pairs
+  }
+
+  for (const [key, entry] of Object.entries(value)) {
+    if (
+      key !== '__proto__' &&
+      Array.isArray(entry) &&
+      typeof entry[0] === 'string' &&
+      typeof entry[1] === 'number'
+    ) {
+      pairs[key] = [entry[0], entry[1]]
+    }
+  }
+
+  return pairs
+}
+
+/** What the store holds as Homes; anything else there counts as nothing. */
+export function homesFrom(value: unknown): Homes {
+  const held =
+    typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {}
+
+  return { sessions: pairsOf(held.sessions), chats: pairsOf(held.chats) }
+}
+
+/**
+ * Homes with `project` as where this session and its chat work now. Each half
+ * keeps its newest `kept` entries.
+ */
+export function withHome(
+  homes: Homes,
+  origin: Origin,
+  project: string,
+  now: number,
+  kept = 300,
+): Homes {
+  const put = (
+    pairs: Record<string, [string, number]>,
+    key: string,
+  ): Record<string, [string, number]> => {
+    if (key === '' || key === '__proto__') {
+      return pairs
+    }
+
+    const entries: [string, [string, number]][] = [
+      ...Object.entries(pairs).filter(([held]) => held !== key),
+      [key, [project, now]],
+    ]
+
+    return Object.fromEntries(entries.sort((a, b) => b[1][1] - a[1][1]).slice(0, kept))
+  }
+
+  return { sessions: put(homes.sessions, origin.session), chats: put(homes.chats, origin.chat) }
+}

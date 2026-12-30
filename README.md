@@ -51,7 +51,9 @@ Ein Projekt ist ein Name, kein Ordner: Claude ordnet jeden Eintrag dem Projekt z
 
 ## Das Panel
 
-`/todos` öffnet es. Von selbst geht es beim Start jeder Session auf, sobald ein ToDo oder Milestone offen ist, auch nach einem Neustart von Claude, und sobald Claude etwas Neues erfasst. Schließt du es von Hand, bleibt es in dieser Session zu, bis Claude wieder etwas erfasst. Im Terminal zeigt Claude Code ein Panel, das sich von selbst öffnet, erst ab 144 Spalten Breite (110, wenn du es schon einmal mit `/todos` geöffnet hast). Wann es von selbst aufgeht, stellt die Option `auto_open` ein (siehe „Optionen“).
+`/todos` öffnet es auf dem Projekt der Session. Das ist das Projekt, an dem Claude in dieser Session zuletzt gearbeitet hat, auch über einen Neustart hinweg; sonst das, in dem die Session oder ihr Chat ToDos erfasst hat; sonst das, dessen Namen der Titel des Chats enthält. Kennt der Mod keins, zeigt es alle Projekte. Die Projektwahl im Panel zeigt jederzeit ein anderes Projekt oder alle, das nächste `/todos` springt wieder zum Projekt der Session.
+
+Von selbst geht es beim Start jeder Session auf, sobald ein ToDo oder Milestone offen ist, auch nach einem Neustart von Claude, und sobald Claude etwas Neues erfasst. Schließt du es von Hand, bleibt es in dieser Session zu, bis Claude wieder etwas erfasst. Im Terminal zeigt Claude Code ein Panel, das sich von selbst öffnet, erst ab 144 Spalten Breite (110, wenn du es schon einmal mit `/todos` geöffnet hast). Wann es von selbst aufgeht, stellt die Option `auto_open` ein (siehe „Optionen“).
 
 | Bedienung | Wirkung |
 | --- | --- |
@@ -74,8 +76,8 @@ Solange das Panel offen ist, sieht es alle fünf Sekunden nach, ob eine andere S
 
 | Befehl | Wirkung |
 | --- | --- |
-| `/todos` | öffnet das Panel |
-| `/todos Titel` | legt ein ToDo an: im gezeigten Projekt, sonst im zuletzt von Claude benutzten, sonst unter „Allgemein“ |
+| `/todos` | öffnet das Panel auf dem Projekt der Session (siehe „Das Panel“) |
+| `/todos Titel` | legt ein ToDo an: im Projekt der Session, sonst im gezeigten Projekt, sonst unter „Allgemein“ |
 | `/todos Projekt: Titel` | legt es in dem genannten Projekt an, wenn es das Projekt schon gibt |
 | `/todos idee Titel` | legt eine Idee auf der Roadmap an, ebenso mit `Projekt: Titel` |
 | `/todos omnifocus` | sagt, ob und wohin ToDos nach OmniFocus gehen |
@@ -97,6 +99,8 @@ Auf dem Mac gehen neue ToDos auf Wunsch von selbst nach OmniFocus: in einen Ordn
 ## Wo die Daten liegen
 
 Alle Einträge und die OmniFocus-Einstellung stehen in einer Datei: `~/.claude/project-todos/todos.json`. Sie gehört dir, nicht dem Mod: Sie bleibt, wenn du den Mod entfernst oder neu installierst, und du kannst sie sichern oder von Hand ändern. Ist sie kein gültiges JSON mehr, rührt der Mod sie nicht an und meldet das.
+
+Welches Projekt zu welcher Session und welchem Chat gehört, merkt sich der Mod zusätzlich in dem Speicher, den Claude Code jedem Mod gibt (unter `~/.claude/plugins/store/`), für die letzten 300 Sessions und Chats. Fehlt er, schließt der Mod das Projekt aus den Einträgen in `todos.json`.
 
 ## Optionen
 

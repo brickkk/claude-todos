@@ -2,6 +2,8 @@ import type { On, PaneOpenArgs } from 'claude-code'
 import { expect, mock, test } from 'claude-code/testing'
 
 import type { Todo } from '../types'
+import { homesFrom, projectInTitle, slug, withHome } from './board'
+import type { Project } from './board'
 
 const TOOL = 'mcp__project-todos__update'
 const FILE = '/home/user/.claude/project-todos/todos.json'
@@ -68,9 +70,40 @@ async function archived(ui: Drawing): Promise<string[]> {
 // memory, a clock the test moves, and a record of what the mod showed.
 function world(
   on: On,
-  { surfaces = ['desktop'], isPlaced = true }: { surfaces?: readonly string[]; isPlaced?: boolean } = {},
+  {
+    surfaces = ['desktop'],
+    isPlaced = true,
+    store = {},
+  }: {
+    surfaces?: readonly string[]
+    isPlaced?: boolean
+    store?: Readonly<Record<string, unknown>>
+  } = {},
 ) {
   const clock = mock.clock(on, { now: NOW })
+  // The plugin's own store, in memory, each key with its version.
+  const stored = new Map<string, { value: unknown; version: number }>(
+    Object.entries(store).map(([key, value]) => [key, { value, version: 1 }]),
+  )
+
+  on('store.get', (_, e) => {
+    const held = stored.get(e.key)
+
+    return e.isVersioned === true
+      ? { value: held?.value, version: held?.version ?? 0 }
+      : { value: held?.value }
+  })
+  on('store.set', (_, e) => {
+    const version = stored.get(e.key)?.version ?? 0
+
+    if (e.ifVersion !== undefined && e.ifVersion !== version) {
+      return { value: { isSet: false, version } }
+    }
+
+    stored.set(e.key, { value: JSON.parse(JSON.stringify(e.value)) as unknown, version: version + 1 })
+
+    return { value: e.ifVersion === undefined ? undefined : { isSet: true, version: version + 1 } }
+  })
   const files = new Map<string, { text: string; mtimeMs: number }>()
   const toasts: string[] = []
   const opened: PaneOpenArgs[] = []
@@ -190,6 +223,7 @@ function world(
 
   return {
     clock,
+    stored,
     files,
     toasts,
     opened,
@@ -1257,4 +1291,173 @@ test('by default the pane opens whole at the start, and with a capture where no 
   await clock.settle()
 
   expect(opened).toEqual([{ id: 'todos', title: 'ToDos' }])
+})
+
+// A list where this session ('sess-1') captured in App, another chat in
+// Verein, and Garten has items from before sessions were recorded.
+const SESSIONS = JSON.stringify({
+  v: 1,
+  todos: [
+    { id: 'aaaaa', project: 'App', title: 'Eins', createdAt: NOW - 3000, doneAt: null, session: 'sess-1', chat: 'App-Release vorbereiten' },
+    { id: 'bbbbb', project: 'Verein', title: 'Zwei', createdAt: NOW - 1000, doneAt: null, session: 'sess-7', chat: 'Vereinsfeier' },
+    { id: 'ccccc', project: 'Garten', title: 'Drei', createdAt: NOW - 2000, doneAt: null },
+  ],
+})
+
+type Seen = {
+  find: (query: { key: string }) => Promise<{ props: Record<string, unknown> } | undefined>
+  unmount: () => Promise<void>
+}
+
+// The project a drawing of the pane shows, by its picker's value.
+async function shownProject(ui: Seen): Promise<unknown> {
+  const value = (await ui.find({ key: 'project' }))?.props.value
+
+  await ui.unmount()
+
+  return value
+}
+
+test('/todos opens on the project this session captured in, not on every project', async ($, on) => {
+  const { put } = world(on)
+
+  put(FILE, SESSIONS)
+  await $.session.start(START)
+  await $.command.run(typed(''))
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+
+  expect((await ui.find({ key: 'project' }))?.props.value).toBe('app')
+  expect(await titles(ui)).toEqual(['Eins'])
+  await ui.unmount()
+})
+
+test('opened by itself at the start, the pane shows the session\'s project too', async ($, on) => {
+  const { clock, put } = world(on)
+
+  put(FILE, SESSIONS)
+  await $.session.start(START)
+  await clock.settle()
+
+  expect(await shownProject(await $.ui.mount({ ...PANE, surface: 'desktop' }))).toBe('app')
+})
+
+test('under a new session id, the chat\'s title finds the project', async ($, on) => {
+  const { machine, put } = world(on)
+
+  put(FILE, SESSIONS)
+  machine.session = 'sess-9'
+  await $.session.start(START)
+  await $.classic.UserPromptSubmit({ prompt: 'weiter', session_title: 'Vereinsfeier' })
+  await $.command.run(typed(''))
+
+  expect(await shownProject(await $.ui.mount({ ...PANE, surface: 'desktop' }))).toBe('verein')
+})
+
+test('with nothing on record, the project the chat\'s title names is shown', async ($, on) => {
+  const { machine, put } = world(on)
+
+  put(FILE, SESSIONS)
+  machine.session = 'sess-5'
+  await $.session.start(START)
+  await $.classic.UserPromptSubmit({ prompt: 'los', session_title: 'Garten: Beete planen' })
+  await $.command.run(typed(''))
+
+  expect(await shownProject(await $.ui.mount({ ...PANE, surface: 'desktop' }))).toBe('garten')
+})
+
+test('with nothing known about the session, /todos shows every project', async ($, on) => {
+  const { machine, put } = world(on)
+
+  put(FILE, SESSIONS)
+  machine.session = 'sess-5'
+  await $.session.start(START)
+  await $.classic.UserPromptSubmit({ prompt: 'los', session_title: 'Steuern 2026' })
+  await $.command.run(typed(''))
+
+  expect(await shownProject(await $.ui.mount({ ...PANE, surface: 'desktop' }))).toBe('*')
+})
+
+test('a project Claude reads becomes the session\'s, and the store keeps it', async ($, on) => {
+  const { put, stored } = world(on)
+
+  put(FILE, SESSIONS)
+  await $.session.start(START)
+  await $.tool.call({ tool: TOOL, project: 'Garten' })
+  await $.command.run(typed(''))
+
+  expect(await shownProject(await $.ui.mount({ ...PANE, surface: 'desktop' }))).toBe('garten')
+  expect(homesFrom(stored.get('session-projects')?.value).sessions['sess-1']?.[0]).toBe('garten')
+})
+
+test('a project the store remembers for this session wins over older records', async ($, on) => {
+  const { put } = world(on, {
+    store: { 'session-projects': { sessions: { 'sess-1': ['verein', NOW - 10] }, chats: {} } },
+  })
+
+  put(FILE, SESSIONS)
+  await $.session.start(START)
+  await $.command.run(typed(''))
+
+  expect(await shownProject(await $.ui.mount({ ...PANE, surface: 'desktop' }))).toBe('verein')
+})
+
+test('/todos goes back to the session\'s project after the person picked another', async ($, on) => {
+  const { put } = world(on)
+
+  put(FILE, SESSIONS)
+  await $.session.start(START)
+  await $.command.run(typed(''))
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+
+  await ui.select({ key: 'project', value: 'verein' })
+
+  expect(await titles(ui)).toEqual(['Zwei'])
+
+  await $.command.run(typed(''))
+
+  expect((await ui.find({ key: 'project' }))?.props.value).toBe('app')
+  await ui.unmount()
+})
+
+test('an item typed with /todos lands in the session\'s project, an idea on its roadmap', async ($, on) => {
+  const { put, todos } = world(on)
+
+  put(FILE, SESSIONS)
+  await $.session.start(START)
+  await $.command.run(typed('Store-Text schreiben'))
+  await $.command.run(typed('idee Dunkles Design'))
+
+  expect(todos().find(todo => todo.title === 'Store-Text schreiben')?.project).toBe('App')
+  expect(todos().find(todo => todo.title === 'Dunkles Design')).toMatchObject({ project: 'App', kind: 'idea' })
+})
+
+function projectNamed(name: string): Project {
+  return { slug: slug(name), name, open: 1, ideas: 0, flagged: 0, done: 0, touchedAt: 0 }
+}
+
+test('a title names a project only in whole words, the longest name first', () => {
+  const projects = ['App', 'Mein Shop', 'Shop', 'Allgemein', 'Privat', 'maxi.de'].map(projectNamed)
+
+  expect(projectInTitle(projects, 'Mein Shop: Zahlungsarten')).toBe('meinshop')
+  expect(projectInTitle(projects, 'Shop-Texte')).toBe('shop')
+  expect(projectInTitle(projects, 'App-Release vorbereiten')).toBe('app')
+  expect(projectInTitle(projects, 'Happy Hour')).toBe('')
+  expect(projectInTitle(projects, 'Private Notizen')).toBe('')
+  expect(projectInTitle(projects, 'Allgemein')).toBe('')
+  expect(projectInTitle(projects, 'Relaunch maxi.de')).toBe('maxide')
+})
+
+test('the store keeps the newest sessions and chats, and nothing it cannot read', () => {
+  const junk = homesFrom({ sessions: { a: ['x', 1], b: 'kaputt', c: [2, 2] }, chats: [] })
+
+  expect(junk).toEqual({ sessions: { a: ['x', 1] }, chats: {} })
+  expect(homesFrom('nichts')).toEqual({ sessions: {}, chats: {} })
+
+  const two = withHome(junk, { session: 'b', chat: 'Chat' }, 'y', 5, 2)
+  const three = withHome(two, { session: 'c', chat: '' }, 'z', 9, 2)
+
+  expect(three.sessions).toEqual({ c: ['z', 9], b: ['y', 5] })
+  expect(three.chats).toEqual({ Chat: ['y', 5] })
 })

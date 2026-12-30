@@ -20,6 +20,7 @@ import {
   doneOf,
   draftsOf,
   flagged,
+  homesFrom,
   ideasOf,
   isDue,
   isMade,
@@ -32,7 +33,9 @@ import {
   openOf,
   parse,
   placed,
+  projectInTitle,
   projectLink,
+  projectOfSession,
   projectsOf,
   promote,
   refsOf,
@@ -42,12 +45,17 @@ import {
   slug,
   targetOf,
   taskLink,
+  withHome,
 } from './board'
 import type { Origin, Outcome, Project } from './board'
 
 const TOOL = 'mcp__project-todos__update'
 const PANE = 'todos'
 const TITLE = 'ToDos'
+
+// The key under which the store keeps which project each session and each
+// chat last worked on.
+const HOMES = 'session-projects'
 
 // How often an open pane looks whether another session wrote the file.
 const POLL_MS = 5000
@@ -195,6 +203,10 @@ let loaded = ''
 // The project Claude last wrote to in this session: where an item typed with
 // no project goes.
 let current = ''
+
+// The project this load last wrote to the store for this session: it writes
+// again only when that changes.
+let remembered = ''
 
 // The chat's title as the last prompt, or the session's start, gave it.
 let chatTitle = ''
@@ -463,6 +475,87 @@ async function originOf($: EngineInterface): Promise<Origin> {
   return { chat: recorded || chatTitle, session }
 }
 
+/** Remembers in the store the project this session works on, for its next start. */
+async function rememberProject(
+  $: EngineInterface,
+  project: string,
+  origin?: Origin,
+): Promise<void> {
+  if (project === '' || project === remembered) {
+    return
+  }
+
+  const where = origin ?? (await originOf($))
+  const now = await $.clock.now()
+
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const held = await $.store.get(HOMES, { isVersioned: true })
+    const { isSet } = await $.store.set(
+      HOMES,
+      withHome(homesFrom(held.value), where, project, now),
+      { ifVersion: held.version },
+    )
+
+    if (isSet) {
+      remembered = project
+
+      return
+    }
+  }
+}
+
+/**
+ * The project this session works on: the one Claude last touched here, the
+ * one the store remembers for this session or its chat, the one the list
+ * records for them, or the one the chat's title names; '' when none is known.
+ */
+async function sessionProjectOf($: EngineInterface, todos: readonly Todo[]): Promise<string> {
+  const projects = projectsOf(todos)
+  const isOnList = (key: string): boolean =>
+    key !== '' && projects.some(one => one.slug === key)
+
+  if (isOnList(current)) {
+    return current
+  }
+
+  const origin = await originOf($)
+  const homes = homesFrom(await $.store.get(HOMES).catch(() => undefined))
+  const found = [
+    origin.session === '' ? '' : (homes.sessions[origin.session]?.[0] ?? ''),
+    origin.chat === '' ? '' : (homes.chats[origin.chat]?.[0] ?? ''),
+    projectOfSession(todos, origin),
+    projectInTitle(projects, origin.chat),
+  ].find(isOnList)
+
+  return found ?? ''
+}
+
+/**
+ * Points the pane at this session's project, when one is known. Asked for by
+ * the person it lets go of a project they picked; opened by itself it leaves
+ * a picked project be.
+ */
+async function aimAtSession(
+  $: EngineInterface,
+  todos: readonly Todo[],
+  isAsked: boolean,
+): Promise<void> {
+  if (!isAsked && (await read($, view)).isPinned) {
+    return
+  }
+
+  const project = await sessionProjectOf($, todos)
+
+  if (project !== '') {
+    await update($, view, held => ({
+      ...held,
+      project,
+      isPinned: false,
+      expanded: held.project === project ? held.expanded : '',
+    }))
+  }
+}
+
 /** Opens an omnifocus: link without bringing OmniFocus to the front. */
 async function openInOmniFocus($: EngineInterface, url: string): Promise<boolean> {
   try {
@@ -601,8 +694,17 @@ async function serve(
 
   if (tasks.length + thoughts.length + refs.length + raises.length === 0) {
     const { todos } = await sync($)
+    const asked = typeof input.project === 'string' ? input.project : ''
+    const key = slug(asked)
 
-    return listing(todos, typeof input.project === 'string' ? input.project : '')
+    // A project Claude reads is the one this session works on.
+    if (asked.trim() !== '' && projectsOf(todos).some(one => one.slug === key)) {
+      current = key
+      await update($, view, held => (held.isPinned ? held : { ...held, project: key }))
+      await rememberProject($, key).catch(() => undefined)
+    }
+
+    return listing(todos, asked)
   }
 
   const now = await $.clock.now()
@@ -649,6 +751,7 @@ async function serve(
     await update($, view, held =>
       held.isPinned ? held : { ...held, project: current },
     )
+    await rememberProject($, current, origin).catch(() => undefined)
   }
 
   const line = notice(outcome)
@@ -984,7 +1087,10 @@ export const register: Register = (on, options) => {
       // A session starts afresh after a restart, and after the desktop app
       // paused it to save memory: in `always` the pane is opened again.
       if (opens === 'always' && hasOpen(todos)) {
-        void show($, 'always').catch(() => undefined)
+        void aimAtSession($, todos, false)
+          .catch(() => undefined)
+          .then(() => show($, 'always'))
+          .catch(() => undefined)
       }
 
       // What this session captured before a reload, and has not handed over yet.
@@ -1076,9 +1182,23 @@ export const register: Register = (on, options) => {
       }
 
       const isIdea = (word === 'idee' || word === 'idea') && rest !== ''
+
+      // The pane goes to this session's project, where an item typed without
+      // one lands too.
+      await aimAtSession($, (await load($)).todos, true).catch(() => undefined)
+
       const made =
         typed === '' ? undefined : await addByHand($, isIdea ? rest : typed, '', isIdea ? 'idea' : 'todo')
       const { todos } = await sync($)
+
+      await update($, view, (held): View => ({
+        ...held,
+        tab: isIdea ? 'roadmap' : 'open',
+        ...(made === undefined || slug(made.project) === held.project
+          ? {}
+          : { project: slug(made.project), isPinned: false, expanded: '' }),
+      }))
+
       const isPlaced = await show($, 'asked')
       const head =
         made === undefined
@@ -1106,12 +1226,18 @@ export const register: Register = (on, options) => {
 
       if (isAlways ? !isClosedByHand : e.surface === 'desktop') {
         void sync($)
-          .then(({ todos }) => {
-            if (isAlways) {
-              return hasOpen(todos) ? show($, 'always') : false
+          .then(async ({ todos }) => {
+            const isWanted = isAlways
+              ? hasOpen(todos)
+              : todos.some(todo => todo.doneAt === null)
+
+            if (!isWanted) {
+              return false
             }
 
-            return todos.some(todo => todo.doneAt === null) ? show($, 'capture') : false
+            await aimAtSession($, todos, false).catch(() => undefined)
+
+            return show($, isAlways ? 'always' : 'capture')
           })
           .catch(() => undefined)
       }
